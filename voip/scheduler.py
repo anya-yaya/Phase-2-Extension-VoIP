@@ -173,7 +173,7 @@ def candidate_slots(cfg, model, rng, target):
     return merge(((t, False) for t in primary), ((t, True) for t in spare))
 
 
-def generate(cfg, model, users, rng, audit, streams=None):
+def generate(cfg, model, users, rng, audit, streams=None, *, offered_starts=None):
     target = session_target(cfg)
     role_weights = cfg.get("outgoing_role_weights", {})
     limits = {uid: outgoing_limit(cfg, user["role"]) for uid, user in users.items()}
@@ -197,6 +197,8 @@ def generate(cfg, model, users, rng, audit, streams=None):
         if spare and len(sessions) >= offered:
             continue
         offered += int(not spare)
+        if not spare and offered_starts is not None:
+            offered_starts.append(stamp)
         available = [u for u in users.values() if active(u, stamp)]
         on_call = len(available) < 2 and bool(cfg["categories"].get("emergency", 0))
         if on_call:

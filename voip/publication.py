@@ -138,11 +138,11 @@ def publish(root, cfg, model, users, sessions, context, diagnostics, extra_write
         stage.mkdir()
         for name, rows in (("users", users), ("sessions", sessions), ("session_context", context)):
             write_csv(stage / f"{name}.csv", rows)
-        for name, data in (("sessions", sessions), ("validation", diagnostics)):
-            (stage / f"{name}.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        (stage / "sessions.json").write_text(json.dumps(sessions, indent=2) + "\n", encoding="utf-8")
         run_id = uuid.uuid4().hex
         if extra_writer:
             extra_writer(stage, run_id)
+        (stage / "validation.json").write_text(json.dumps(diagnostics, indent=2) + "\n", encoding="utf-8")
         files = {p.name: digest(p) for p in sorted(stage.iterdir())}
         manifest = {"run_id": run_id, "scenario_id": scenario_id, "generator_version": GENERATOR_VERSION,
                     "schema_version": SCHEMA_VERSION, "python_version": platform.python_version(), "seed": cfg["seed"],

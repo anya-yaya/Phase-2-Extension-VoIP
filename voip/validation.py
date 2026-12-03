@@ -1,18 +1,23 @@
-from collections import Counter
+from bisect import bisect_left
+from collections import Counter, defaultdict
 from datetime import date, datetime, time, timedelta
-from statistics import median
+from statistics import fmean, median, pstdev, stdev
 import ipaddress
 import math
+import json
+import random
+from itertools import accumulate, groupby
 from .domain import FIELDS, iso_utc
 from .config import (
     GRAPH_REVIEW_GROUPS, GRAPH_REVIEW_METRICS, RETRY_OUTCOMES, clock_zone,
-    outgoing_limit, session_target,
+    category_hours, combine, configured_hours, duration_quantile, outgoing_limit, session_target,
 )
 from .population import reporting_relation
 from .scheduler import LineCalendar, SupportQueue
+from .trace import DEFAULT_NETWORK
 
 
-def validate(cfg, model, users, sessions, context):
+def validate(cfg, model, users, sessions, context, *, offered_starts=None, configured_metrics=None):
     target = session_target(cfg)
     if target <= 0 or len(sessions) != target or len(context) != target:
         raise ValueError(f"Expected {target} session and context rows, got {len(sessions)} and {len(context)}")
@@ -25,6 +30,10 @@ def validate(cfg, model, users, sessions, context):
     if "early_media" in cfg:
         expected_context.update(("early_media_duration_ms", "early_media_packet_count"))
     seen = {}
+    metadata = {}
+    history_index = {}
+    used_parents = set()
+    last_queue_offer = {}
     counts = Counter()
     pair_counts = Counter()
     zone = clock_zone(cfg["timezone"])
@@ -126,6 +135,14 @@ def validate(cfg, model, users, sessions, context):
                 or not cfg["relationships"].get(detail["relationship"], 0)
                 or bool(parent) != (pattern in {"return", "retry"})):
             raise ValueError(f"Invalid context for {uid}")
+        if queued:
+            expected = "retry" if parent else ("burst" if begin.astimezone(zone).hour in cfg["peak_hours"] else "routine")
+            if pattern != expected:
+                raise ValueError(f"Ineligible queue pattern for {uid}")
+        elif not parent:
+            behavior = model["behavior"][users[a]["behavior_profile"]]
+            if not rule["patterns"].get(pattern) or not behavior.get(pattern, 1):
+                raise ValueError(f"Ineligible category pattern for {uid}")
         if parent:
             previous = seen.get(parent)
             expected_roles = (b, a) if pattern == "return" else (a, b)
@@ -137,6 +154,31 @@ def validate(cfg, model, users, sessions, context):
                     or datetime.fromisoformat(previous["end_time"]) > begin
                     or previous["call_outcome"] not in parent_outcomes):
                 raise ValueError(f"Invalid parent for {uid}")
+            old = metadata[parent]
+            if queued:
+                gap = begin - datetime.fromisoformat(previous["end_time"])
+                if (not cfg["queue"]["redial_probability"] or last_queue_offer.get(a) != parent
+                        or old.get("queue_status") != "abandoned"
+                        or not timedelta(0) < gap <= timedelta(minutes=cfg["queue"]["redial_window_minutes"])):
+                    raise ValueError(f"Ineligible queue retry for {uid}")
+            else:
+                gap = begin - datetime.fromisoformat(previous["start_time"])
+                if (not cfg[f"{pattern}_probability"] or old["category"] != category
+                        or old["relationship"] != detail["relationship"] or old["parent_session_id"]
+                        or parent in used_parents or len(seen) - history_index[parent] > 40
+                        or not timedelta(0) < gap <= timedelta(hours=1)):
+                    raise ValueError(f"Ineligible history pattern for {uid}")
+                used_parents.add(parent)
+        if answered:
+            multiplier = model["patterns"][pattern]
+            low, high = rule["seconds"]
+            settings = cfg.get("duration_model", {})
+            if settings.get("sigma") == 0:
+                low = high = settings["median_seconds"]
+            bounds = [max(1, round(seconds * multiplier * 1000 / interval)) * interval
+                      for seconds in (low, high)]
+            if not bounds[0] <= connected <= bounds[1]:
+                raise ValueError(f"Connected duration {connected} ms outside {bounds} for {uid}")
         calendar.reserve(a, begin, end)
         if queue_status is None:
             calendar.reserve(b, begin, end)
@@ -155,12 +197,324 @@ def validate(cfg, model, users, sessions, context):
                     raise ValueError(f"Agent outside staffing roster at service start for {uid}")
                 queue_free[b] = end + timedelta(seconds=cfg["queue"]["wrap_up_seconds"])
                 calendar.reserve(b, service_start, queue_free[b])
+        history_index[uid] = len(seen)
         seen[uid] = row
+        metadata[uid] = detail
+        if queued:
+            last_queue_offer[a] = uid
         pair_counts[pair] += 1
         key = (begin.astimezone(zone).date(), a)
         counts[key] += 1
         if counts[key] > outgoing_limit(cfg, users[a]["role"]):
             raise ValueError(f"Daily outgoing limit exceeded for {a}")
+
+    metrics = configured_checks(cfg, model, sessions, context, offered_starts)
+    enforce_criteria(metrics)
+    if configured_metrics is not None:
+        configured_metrics.update(metrics)
+
+
+def criterion(observed, expected, bounds, unit, denominator, cohort, size, minimum):
+    low, high = bounds
+    status = "insufficient_sample"
+    if size >= minimum:
+        status = "pass" if low <= observed <= high else "review"
+    return dict(observed=observed, expected=expected, acceptance_range=[low, high],
+                unit=unit, denominator=denominator, cohort=cohort, sample_size=size,
+                minimum_sample_size=minimum, status=status)
+
+
+def enforce_criteria(metrics):
+    failures = [f"{name}={v['observed']} outside {v['acceptance_range']}"
+                for name, v in metrics.items() if v["status"] == "review"]
+    if failures:
+        raise ValueError("Configured-vs-observed validation failed: " + ", ".join(failures))
+
+
+def quantile(ordered, p):
+    index = (len(ordered) - 1) * p
+    lower = int(index)
+    return ordered[lower] + (index - lower) * (ordered[math.ceil(index)] - ordered[lower])
+
+
+def duration_statistics(values, reference, rounding, cohort):
+    size = len(values)
+    if not size:
+        return {name: criterion(None, None, (None, None), "ms", "connected calls", cohort, 0, 30)
+                for name in ("mean", "p10", "median", "p90")}
+    mean = fmean(reference)
+    margin = 4 * pstdev(reference) / math.sqrt(size) + rounding
+    results = {"mean": criterion(fmean(values), mean, (max(0, mean - margin), mean + margin),
+                                 "ms", "connected calls", cohort, size, 30)}
+    # DKW rank band (two-sided alpha .002), plus one packet for quantization.
+    rank = math.sqrt(math.log(1000) / (2 * size))
+    for name, p in (("p10", .1), ("median", .5), ("p90", .9)):
+        low = quantile(reference, max(0, p - rank)) - rounding
+        high = quantile(reference, min(1, p + rank)) + rounding
+        results[name] = criterion(quantile(values, p), quantile(reference, p),
+                                  (max(0, low), high), "ms", "connected calls", cohort, size, 30)
+    return results
+
+
+def duration_checks(cfg, model, sessions, context):
+    groups = defaultdict(list)
+    for row, detail in zip(sessions, context, strict=True):
+        if row["call_outcome"] == "answered":
+            connected = row["media_duration_ms"] - detail.get("early_media_duration_ms", 0)
+            groups[detail["category"], detail["pattern"]].append((connected, row["codec"]))
+    metrics = {}
+    mixture = Counter()
+    all_values = []
+    max_rounding = 0
+    for (category, pattern), calls in groups.items():
+        values = sorted(ms for ms, _ in calls)
+        size = len(values)
+        scale = model["patterns"][pattern] * 1000
+        rounding = max(model["codec_packet_ms"][codec] for _, codec in calls)
+        bounds = model["categories"][category]["seconds"]
+        settings = cfg.get("duration_model")
+        # Midpoint quadrature of the conditional law, independent of sampled durations.
+        reference = [duration_quantile(settings, bounds, (i + .5) / 512) * scale for i in range(512)]
+        cohort = f"answered {category}/{pattern}"
+        prefix = f"connected_ms.{category}.{pattern}."
+        for name, check in duration_statistics(values, reference, rounding, cohort).items():
+            metrics[prefix + name] = check
+        for value in reference:
+            mixture[value] += size
+        all_values.extend(values)
+        max_rounding = max(rounding, max_rounding)
+    support = sorted(mixture)
+    cumulative = list(accumulate(mixture[x] for x in support))
+    pooled_reference = ([support[bisect_left(cumulative, cumulative[-1] * (i + .5) / 512)]
+                         for i in range(512)] if support else [])
+    pooled = duration_statistics(sorted(all_values), pooled_reference, max_rounding, "all answered calls")
+    metrics.update({f"connected_ms.all.{name}": check for name, check in pooled.items()})
+    return metrics
+
+
+def gap_statistics(times):
+    ordered = sorted(times)
+    gaps = [(b-a).total_seconds() for a, b in zip(ordered, ordered[1:])]
+    return (fmean(gaps), median(gaps)) if gaps else (None, None)
+
+
+def reference_gap_statistics(cfg, model, target):
+    """Sample a mixture of weighted time intervals specified by the profile."""
+    open_hours = {k: category_hours(cfg, k, model["categories"][k]) for k in cfg["categories"]}
+    intervals, weights = [], []
+    for day, hour, weight in configured_hours(cfg):
+        mass = weight * sum(w for k, w in cfg["categories"].items() if hour in open_hours[k])
+        if not mass:
+            continue
+        origin = (24 * day + hour) * 3600
+        ordinary = 1.
+        if "queue" not in cfg:
+            if hour in cfg["burst_hours"]:
+                intervals.append((origin + 300, 360))
+                weights.append(.65 * mass)
+                ordinary -= .65
+            if hour in cfg["periodic_hours"]:
+                for quarter in range(4):
+                    intervals.append((origin + 900 * quarter, 120))
+                    weights.append(ordinary * .65 * mass / 4)
+                ordinary *= .35
+        intervals.append((origin, 3300))
+        weights.append(ordinary * mass)
+    if not intervals:
+        raise ValueError("No configured arrival windows")
+    cumulative = list(accumulate(weights))
+    samples = []
+    for i in range(24):
+        rng = random.Random(f"gap-reference:{i}")
+        draws = rng.choices(intervals, cum_weights=cumulative, k=target)
+        seconds = sorted(start + rng.randrange(width) for start, width in draws)
+        gaps = [b - a for a, b in zip(seconds, seconds[1:])]
+        samples.append((fmean(gaps), median(gaps)))
+    return samples
+
+
+def arrival_checks(cfg, model, sessions, offered_starts):
+    target = session_target(cfg)
+    references = reference_gap_statistics(cfg, model, target) if target > 1 else []
+    metrics = {}
+    accepted = [datetime.fromisoformat(row["start_time"]) for row in sessions]
+    for key, cohort, times in (("offered", "primary offered arrivals", offered_starts or []),
+                               ("accepted", "accepted", accepted)):
+        observed = gap_statistics(times)
+        for index, name in enumerate(("mean", "median")):
+            samples = [r[index] for r in references]
+            expected = fmean(samples) if samples else None
+            # Accepted traffic also varies with rejection and replacement under capacity limits.
+            margin = (4 * stdev(samples) + 1 + (expected * .25 if cohort == "accepted" else 0)
+                      if samples else 0)
+            bounds = (max(0, expected-margin), expected+margin) if samples else (None, None)
+            metrics[f"{key}_gap.{name}"] = criterion(observed[index], expected, bounds, "s",
+                "successive gaps including overnight", cohort, max(0, len(times)-1), 30)
+    return metrics
+
+
+def configured_checks(cfg, model, sessions, context, offered_starts):
+    size = len(sessions)
+    metrics = duration_checks(cfg, model, sessions, context)
+    metrics.update(arrival_checks(cfg, model, sessions, offered_starts))
+    categories = Counter(detail["category"] for detail in context)
+    for name, weight in cfg["categories"].items():
+        p = weight / sum(cfg["categories"].values())
+        # Five percentage points for eligibility/history effects plus sampling variation.
+        margin = .05 + 4 * math.sqrt(p * (1-p) / size)
+        metrics[f"category.{name}"] = criterion(categories[name]/size, p,
+            (max(0, p-margin), min(1, p+margin)), "share", "accepted attempts", "all", size, 30)
+    # Queued outcomes come from staffing and patience. Ordinary outcomes are sampled
+    # from category-adjusted weights. Accumulate expectations for the actual final mix.
+    queue = [i for i, detail in enumerate(context) if detail.get("queue_status")]
+    ordinary = size - len(queue)
+    counts = Counter(r["call_outcome"] for r, c in zip(sessions, context) if not c.get("queue_status"))
+    totals = Counter(r["call_outcome"] for r in sessions)
+    target = cfg.get("queue", {}).get("service_target_share", .8)
+    expected = Counter()
+    variance = Counter()
+    for category, count in categories.items():
+        if category == "support":
+            count -= len(queue)
+        weights = combine(cfg["outcomes"], model["categories"][category]["outcome"])
+        if count:
+            for outcome, weight in weights.items():
+                p = weight / sum(weights.values())
+                expected[outcome] += count*p
+                variance[outcome] += count*p*(1-p)
+    for name in cfg["outcomes"]:
+        mean = expected[name]
+        margin = max(3, 4 * math.sqrt(variance[name]))
+        metrics[f"outcome.{name}"] = criterion(counts[name]/ordinary if ordinary else None,
+            mean/ordinary if ordinary else None,
+            (max(0, (mean-margin)/ordinary), min(1, (mean+margin)/ordinary)) if ordinary else (0, 1),
+            "share", "accepted non-queue attempts", "ordinary", ordinary, 30)
+        if queue:
+            # The queue contract specifies a lower service share. Slow answers can
+            # increase the answered share, so use an interval for the final mixture.
+            minimum_served = target * len(queue) if len(queue) >= 30 else 0
+            queue_low = minimum_served if name == "answered" else 0
+            queue_high = {"answered": len(queue), "canceled": len(queue)-minimum_served}.get(name, 0)
+            limits = [(mean + q) / size for q in (queue_low, queue_high)]
+            metrics[f"all_outcomes.{name}"] = criterion(totals[name]/size, limits,
+                (max(0, limits[0]-margin/size), min(1, limits[1]+margin/size)),
+                "share", "all accepted attempts", "ordinary and queued", size, 30)
+    if "queue" in cfg:
+        window = cfg["queue"]["service_target_seconds"]
+        timely = sum(context[i]["queue_status"] == "served" and
+                     context[i]["queue_wait_ms"] + sessions[i]["ring_duration_ms"] <= window*1000 for i in queue)
+        metrics["queue.service_level"] = criterion(timely/len(queue) if queue else None, target,
+            (target, 1), "share", "all queue offers including abandonments",
+            f"answered within {window} s of queue entry", len(queue), 30)
+    return metrics
+
+
+def receiver_jitter(arrivals, hz):
+    jitter = 0.0
+    previous = None
+    for _, _, transit in sorted(arrivals):
+        ticks = transit * hz / 1000
+        if previous is not None:
+            jitter += (abs(ticks - previous) - jitter) / 16
+        previous = ticks
+    return int(jitter) if previous is not None else None
+
+
+def trace_checks(path, cfg, model, sessions, context, run_id):
+    network = DEFAULT_NETWORK | cfg.get("trace_network", {})
+    amplitude = network["jitter_ms"]
+    start = network["burst_start_probability"]
+    persistence = 1 - start - network["burst_end_probability"]
+    pending = {}
+    for row, detail in zip(sessions, context, strict=True):
+        if row["packet_count"]:
+            hz = model["rtp_formats"][row["codec"]]["clock_hz"]
+            early = detail.get("early_media_packet_count", 0)
+            connected = (row["packet_count"] - early) // 2
+            for phase, direction, count in (("early", "callee_to_caller", early),
+                                            ("connected", "caller_to_callee", connected),
+                                            ("connected", "callee_to_caller", connected)):
+                if count:
+                    pending[row["session_id"], phase, direction] = (count, hz, model["codec_packet_ms"][row["codec"]])
+    lost = sent = 0
+    expected_loss = variance = 0.
+    jitter_values, jitter_reference = [], []
+    with path.open(encoding="utf-8") as source:
+        events = (json.loads(line) for line in source)
+        for key, stream in groupby(events, lambda e: (e["session_id"], e["phase"], e["direction"])):
+            if key not in pending:
+                raise ValueError(f"Unexpected trace stream {key}")
+            count, hz, ptime = pending.pop(key)
+            tick_step = hz * ptime // 1000
+            next_timestamp = next_send = None
+            rng = random.Random(f"jitter-reference:{key}")
+            arrivals, reference = [], []
+            seen = 0
+            summary = None
+            probability = covariance = 0.
+            for event in stream:
+                if event["run_id"] != run_id or summary is not None:
+                    raise ValueError(f"Invalid trace ordering or run for {key}")
+                if event["kind"] == "receiver_summary":
+                    summary = event
+                    continue
+                if event["kind"] != "rtp" or event["clock_hz"] != hz:
+                    raise ValueError(f"Invalid RTP event for {key}")
+                stamp, arrival = event["send_ms"], event["arrival_ms"]
+                timestamp = event.get("timestamp")
+                if (type(timestamp) is not int or not 0 <= timestamp < 2**32
+                        or (next_timestamp is not None and timestamp != next_timestamp)):
+                    raise ValueError(f"Invalid RTP timestamp progression for {key} at packet {seen}")
+                if next_send is not None and stamp != next_send:
+                    raise ValueError(f"Invalid RTP send interval for {key} at packet {seen}")
+                next_timestamp = (timestamp + tick_step) % 2**32
+                next_send = stamp + ptime
+                if event["lost"] != (arrival is None):
+                    raise ValueError(f"Inconsistent packet loss for {key}")
+                if arrival is not None:
+                    arrivals.append((arrival, seen, arrival-stamp))
+                    if amplitude:
+                        delay = max(0, round(network["delay_ms"] + rng.uniform(-amplitude, amplitude)))
+                        reference.append((stamp + delay, seen, delay))
+                # Finite-length two-state chain starts healthy for every stream.
+                probability = start + persistence * probability
+                current_variance = probability * (1-probability)
+                covariance *= persistence
+                variance += current_variance + 2*covariance
+                covariance += current_variance
+                expected_loss += probability
+                seen += 1
+            ticks = receiver_jitter(arrivals, hz)
+            dropped = seen - len(arrivals)
+            if (seen != count or summary is None or summary.get("clock_hz", hz) != hz or summary["sent"] != seen
+                    or summary["received"] != len(arrivals) or summary["network_lost"] != dropped
+                    or summary["rtcp_jitter_ticks"] != ticks):
+                raise ValueError(f"Receiver summary or packet count mismatch for {key}")
+            sent += seen
+            lost += dropped
+            if ticks is not None:
+                jitter_values.append(ticks * 1000 / hz)
+                ref_ticks = receiver_jitter(reference, hz) if amplitude else 0
+                jitter_reference.append(ref_ticks * 1000 / hz)
+    if pending:
+        raise ValueError("Missing RTP streams in staged trace")
+    mean_loss = expected_loss / sent if sent else None
+    margin = 4 * math.sqrt(max(0, variance)) / sent if sent else 0
+    loss_bounds = (max(0, mean_loss-margin), min(1, mean_loss+margin)) if sent else (0, 1)
+    size = len(jitter_values)
+    reference_mean = fmean(jitter_reference) if size else None
+    # Compare independent delay realizations with the same delivery mask, clock,
+    # packet timing, rounding and arrival ordering. One terminal estimate per receiver.
+    residuals = [a-b for a, b in zip(jitter_values, jitter_reference)]
+    jitter_margin = 4 * stdev(residuals) / math.sqrt(size) if amplitude and size > 1 else 0
+    jitter_bounds = ((max(0, reference_mean-jitter_margin), reference_mean+jitter_margin)
+                     if size else (None, None))
+    return {
+        "trace.packet_loss": criterion(lost/sent if sent else None, mean_loss, loss_bounds,
+            "share", "RTP packets sent", "all directions and phases", sent, 1 if variance == 0 else 30),
+        "trace.receiver_jitter": criterion(fmean(jitter_values) if size else None, reference_mean, jitter_bounds,
+            "ms", "streams with received packets", "terminal receiver jitter", size, 5 if amplitude else 1),
+    }
 
 
 def graph_metrics(users, sessions):

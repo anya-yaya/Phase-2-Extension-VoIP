@@ -13,15 +13,158 @@ from unittest.mock import patch
 
 from generate import FIELDS, MODEL_PATH, ROOT, load_json, verify_config
 from voip.publication import digest, publish, repair_exports
-from voip.validation import graph_metrics, validate
+from voip.validation import arrival_checks, enforce_criteria, graph_metrics, trace_checks, validate
 from extension.dashboard import build_data
 from voip.scheduler import LineCalendar, SupportQueue, generate
-from voip.domain import RandomStreams
+from voip.domain import RandomStreams, iso_utc
 from voip.population import build_users
 from voip.trace import TraceWriter
 
 
 class PipelineTests(unittest.TestCase):
+    def test_answered_duration_must_fit_window(self):
+        cfg = load_json(ROOT / "config/enterprise.json")
+        model = load_json(MODEL_PATH)
+        cfg.update(days=1, categories={"business": 1}, outcomes={"answered": 1})
+        rule = model["categories"]["business"]
+        rule.update(hours=[9, 18], patterns={"routine": 1}, seconds=[86400, 86400])
+        model["patterns"]["routine"] = 1
+        with self.assertRaisesRegex(ValueError, "observation window"):
+            verify_config(cfg, model)
+        # A shorter history multiplier cannot help without a reachable parent.
+        rule["seconds"] = [2_000_000, 2_000_001]
+        with self.assertRaisesRegex(ValueError, "observation window"):
+            verify_config(cfg, model)
+        # From 09:00 there are 54,000 s left. A 20-ms codec rounds the
+        # lower bound to 53,999.400 s, leaving exactly 600 ms for setup/ring.
+        rule["seconds"] = [53999, 54000]
+        cfg["duration_model"] = {"kind": "lognormal", "sigma": 0, "median_seconds": 53999.403}
+        verify_config(cfg, model)
+        cfg["duration_model"]["median_seconds"] = 53999.411
+        with self.assertRaisesRegex(ValueError, "observation window"):
+            verify_config(cfg, model)
+
+    def test_ineligible_pattern_before_duration_bounds(self):
+        for slug in ("enterprise", "customer-support"):
+            cfg = load_json(ROOT / "config/extension" / f"{slug}.json")
+            model = load_json(MODEL_PATH)
+            rng = RandomStreams.from_seed(cfg["seed"])
+            users = build_users(cfg, model, verify_config(cfg, model), rng.roster)
+            rows, context = generate(cfg, model, users, rng.routing, None, rng)
+            if slug == "enterprise":
+                i = next(i for i,c in enumerate(context) if c["category"] == "business" and c["pattern"] == "routine"
+                         and rows[i]["call_outcome"] == "answered")
+                context[i]["pattern"] = "burst"
+            else:
+                i = next(i for i,c in enumerate(context) if c["queue_status"] and c["pattern"] == "routine")
+                context[i]["pattern"] = "burst"
+            with self.assertRaisesRegex(ValueError, "Ineligible .*pattern"):
+                validate(cfg, model, users, rows, context)
+
+    def test_reference_gaps_independent_of_broken_scheduler(self):
+        cfg = load_json(ROOT / "config/extension/enterprise.json")
+        model = load_json(MODEL_PATH)
+        start = datetime(2026, 1, 5, 9, tzinfo=timezone.utc)
+        offered = [start + timedelta(seconds=i) for i in range(600)]
+        sessions = [{"start_time": iso_utc(t)} for t in offered]
+        with patch("voip.scheduler.slots", return_value=offered):
+            checks = arrival_checks(cfg, model, sessions, offered)
+        for cohort in ("accepted", "offered"):
+            self.assertEqual(checks[f"{cohort}_gap.mean"]["status"], "review")
+
+    def test_rtp_timestamp_wrap_and_corruption(self):
+        model = load_json(MODEL_PATH)
+        cfg = {"seed": 7}
+        row = dict(session_id="call", start_time="2026-01-05T09:00:00.000Z", codec="PCMU",
+                   duration_ms=60, ring_duration_ms=0, media_duration_ms=60, packet_count=6)
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp)
+            TraceWriter(cfg, model, [row], [{}])(stage, "run")
+            path = stage / "media_trace.jsonl"
+            events = [json.loads(line) for line in path.read_text().splitlines()]
+            # PCMU increments 160 ticks per packet. Force both streams to wrap.
+            for i,event in enumerate(events):
+                if event["kind"] == "rtp":
+                    event["timestamp"] = (2**32 - 160 + (i % 4) * 160) % 2**32
+            def verify():
+                path.write_text("".join(json.dumps(e) + "\n" for e in events))
+                trace_checks(path, cfg, model, [row], [{}], "run")
+            verify()
+            for bad in (events[0]["timestamp"], 1, 2**32, -1, False):
+                events[1]["timestamp"] = bad
+                with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "RTP timestamp progression"):
+                    verify()
+
+    def test_duration_support_at_preflight(self):
+        cfg = load_json(ROOT / "config/extension/customer-support.json")
+        model = load_json(MODEL_PATH)
+        cfg["duration_model"].update(sigma=0, median_seconds=500)
+        with self.assertRaisesRegex(ValueError, "median outside category bounds"):
+            verify_config(cfg, model)
+        cfg["duration_model"]["sigma"] = .65
+        verify_config(cfg, model)  # A nondegenerate law can reach the truncated interval.
+        model["categories"]["support"]["seconds"] = [100, 100]
+        with self.assertRaisesRegex(ValueError, "lognormal mass"):
+            verify_config(cfg, model)
+
+    def test_connected_duration_rejects_consistent_but_truncated_call(self):
+        cfg = load_json(ROOT / "config/extension/enterprise.json")
+        model = load_json(MODEL_PATH)
+        rng = RandomStreams.from_seed(cfg["seed"])
+        users = build_users(cfg, model, verify_config(cfg, model), rng.roster)
+        rows, context = generate(cfg, model, users, rng.routing, None, rng)
+        i = next(i for i, r in enumerate(rows) if r["call_outcome"] == "answered")
+        row, detail = rows[i], context[i]
+        interval = model["codec_packet_ms"][row["codec"]]
+        removed = row["media_duration_ms"] - detail["early_media_duration_ms"] - interval
+        row["duration_ms"] -= removed
+        row["media_duration_ms"] -= removed
+        row["packet_count"] -= 2 * (removed // interval)
+        row["end_time"] = iso_utc(datetime.fromisoformat(row["end_time"]) - timedelta(milliseconds=removed))
+        with self.assertRaisesRegex(ValueError, "Connected duration"):
+            validate(cfg, model, users, rows, context)
+
+    def test_all_profiles_meet_configured_targets_and_dashboard_contract(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            for extension in (False, True):
+                for slug in ("enterprise", "customer-support"):
+                    profile = ROOT / ("config/extension" if extension else "config") / f"{slug}.json"
+                    dest = base / ("sample" if extension else "baseline") / slug
+                    command = [sys.executable, "-B", str(ROOT / "generate.py"), "--output", str(dest),
+                               "--config", str(profile)]
+                    subprocess.run(command, check=True, capture_output=True)
+                    report = load_json(dest / "validation.json")
+                    checks = report["configured_vs_observed"]
+                    self.assertEqual(report["sessions"], 600)
+                    self.assertIn("distribution_diagnostics", report)
+                    self.assertEqual(checks["accepted_gap.median"]["sample_size"], 599)
+                    self.assertEqual(checks["offered_gap.median"]["sample_size"], 599)
+                    self.assertEqual(checks["connected_ms.all.mean"]["status"], "pass")
+                    self.assertEqual(report["media_quality"]["mos"], "unavailable (no quality model configured)")
+                    self.assertTrue(all(v["status"] in {"pass", "insufficient_sample"} for v in checks.values()))
+            with patch.object(build_data, "HERE", base / "dashboard"):
+                self.assertIn("window.VOIP_DATA", build_data.bundle())
+            cfg = load_json(profile)
+            cfg["queue"]["service_target_share"] = 1
+            strict_profile = base / "strict.json"
+            strict_profile.write_text(json.dumps(cfg))
+            manifest = (dest / "manifest.json").read_bytes()
+            failed = subprocess.run(command[:-1] + [str(strict_profile)], capture_output=True, text=True)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertIn("queue.service_level", failed.stderr)
+            self.assertEqual((dest / "manifest.json").read_bytes(), manifest)
+
+    def test_in_range_duration_distribution_drift_fails(self):
+        cfg = load_json(ROOT / "config/enterprise.json")
+        model = load_json(MODEL_PATH)
+        rng = RandomStreams.from_seed(cfg["seed"])
+        users = build_users(cfg, model, verify_config(cfg, model), rng.roster)
+        with patch("voip.session.duration_seconds", side_effect=lambda cfg, cat, rng: cat["seconds"][0]):
+            rows, context = generate(cfg, model, users, rng.routing, None, rng)
+        with self.assertRaisesRegex(ValueError, "connected_ms.all.mean"):
+            validate(cfg, model, users, rows, context)
+
     def test_effective_media_preflight(self):
         cfg = load_json(ROOT / "config/enterprise.json")
         model = load_json(MODEL_PATH)
@@ -216,8 +359,10 @@ class PipelineTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Rejected arrivals"):
                 generate(cfg, model, users, streams.routing, None, streams)
         spare = (stamp + timedelta(hours=1), True)
+        offered = []
         with patch("voip.scheduler.candidate_slots", return_value=primary + [spare]):
-            rows, _ = generate(cfg, model, users, streams.routing, None, streams)
+            rows, _ = generate(cfg, model, users, streams.routing, None, streams, offered_starts=offered)
+        self.assertEqual(offered, [stamp, stamp])
         self.assertEqual(len(rows), 2)
         self.assertEqual(datetime.fromisoformat(rows[1]["start_time"]), spare[0])
 
@@ -313,7 +458,9 @@ class PipelineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             cfg = load_json(ROOT / "config/enterprise.json")
-            cfg.update(sessions=3, outcomes={"answered": 1})
+            cfg.update(sessions=16, outcomes={"answered": 1},
+                       trace_network={"jitter_ms": 12, "burst_start_probability": .1,
+                                      "burst_end_probability": .4})
             profile = root / "scenario.json"
             profile.write_text(json.dumps(cfg))
             model = load_json(MODEL_PATH)
@@ -334,6 +481,21 @@ class PipelineTests(unittest.TestCase):
             with (out / "sessions.csv").open(newline="") as stream:
                 self.assertEqual(next(csv.reader(stream)), FIELDS)
             events = [json.loads(line) for line in (snapshot / "media_trace.jsonl").read_text().splitlines()]
+            checks = load_json(snapshot / "validation.json")["configured_vs_observed"]
+            summaries = [e for e in events if e["kind"] == "receiver_summary"]
+            loss = sum(e["network_lost"] for e in summaries) / sum(e["sent"] for e in summaries)
+            jitter = [e["rtcp_jitter_ticks"] * 1000 / e["clock_hz"] for e in summaries if e["received"]]
+            self.assertEqual(checks["trace.packet_loss"]["observed"], loss)
+            self.assertAlmostEqual(checks["trace.receiver_jitter"]["observed"], sum(jitter) / len(jitter))
+            for metric in ("trace.packet_loss", "trace.receiver_jitter"):
+                self.assertEqual(checks[metric]["status"], "pass")
+                self.assertGreater(checks[metric]["observed"], 0)
+            clean = dict(cfg, trace_network={})
+            wrong = trace_checks(snapshot / "media_trace.jsonl", clean, model, rows, [{} for _ in rows],
+                                 manifest["run_id"])
+            for metric in wrong:
+                with self.assertRaisesRegex(ValueError, metric):
+                    enforce_criteria({metric: wrong[metric]})
             for row in rows:
                 packets = [e for e in events if e["session_id"] == row["session_id"] and e["kind"] == "rtp"]
                 self.assertEqual(len(packets), row["packet_count"])

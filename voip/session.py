@@ -1,7 +1,7 @@
 from datetime import timedelta
 import math
 from .domain import SessionRecord, iso_utc
-from .config import choose, combine, media_options
+from .config import choose, combine, duration_quantile, media_options
 
 
 def duration_seconds(cfg, category, rng):
@@ -12,14 +12,21 @@ def duration_seconds(cfg, category, rng):
     if settings["kind"] == "lomax":
         shape, scale = settings["shape"], settings["scale_seconds"]
         cdf_low, cdf_high = [1 - (1 + value / scale) ** -shape for value in (low, high)]
+        if cdf_low == cdf_high or cdf_high == 1:
+            return duration_quantile(settings, (low, high), rng.random())
         return scale * ((1 - rng.uniform(cdf_low, cdf_high)) ** (-1 / shape) - 1)
     if settings["kind"] == "lognormal":
+        if settings["sigma"] == 0:
+            return settings["median_seconds"]
         # Limit the support-time model to the category's configured duration range.
         for _ in range(200):
-            draw = rng.lognormvariate(math.log(settings["median_seconds"]), settings["sigma"])
+            try:
+                draw = rng.lognormvariate(math.log(settings["median_seconds"]), settings["sigma"])
+            except OverflowError:
+                break
             if low <= draw <= high:
                 return draw
-        raise ValueError("No duration draw fell in the category range")
+        return duration_quantile(settings, (low, high), rng.random())
     raise ValueError("Unknown duration model")
 
 

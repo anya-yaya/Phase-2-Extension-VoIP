@@ -102,7 +102,7 @@ class TraceWriter:
         # Count unique arrivals over the observed sequence span, regardless of arrival order.
         expected = highest - lowest + 1 if arriving else 0
         missing = expected - len(arriving)
-        yield dict(kind="receiver_summary", ssrc=ssrc, sent=count, received=len(arriving),
+        yield dict(kind="receiver_summary", ssrc=ssrc, clock_hz=hz, sent=count, received=len(arriving),
                    network_lost=count - len(arriving), reordered=reordered, late_discarded=late_packets,
                    rtcp_extended_highest_sequence=seq + highest if arriving else None,
                    rtcp_cumulative_lost=missing if arriving else None,

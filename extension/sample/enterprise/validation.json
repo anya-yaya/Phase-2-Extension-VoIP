@@ -572,5 +572,1103 @@
     "rejected": 1,
     "no_answer": 6,
     "canceled": 1
+  },
+  "configured_vs_observed": {
+    "connected_ms.business.routine.mean": {
+      "observed": 108762.59067357513,
+      "expected": 104664.44889224465,
+      "acceptance_range": [
+        87812.97984213782,
+        121515.91794235147
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered business/routine",
+      "sample_size": 193,
+      "minimum_sample_size": 30,
+      "status": "pass"
+    },
+    "connected_ms.business.routine.p10": {
+      "observed": 54232.0,
+      "expected": 50409.95999840859,
+      "acceptance_range": [
+        45028.740242372514,
+        59039.37469595306
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered business/routine",
+      "sample_size": 193,
+      "minimum_sample_size": 30,
+      "status": "pass"
+    },
+    "connected_ms.business.routine.median": {
+      "observed": 91140.0,
+      "expected": 84236.86755443935,
+      "acceptance_range": [
+        69796.6257314521,
+        104581.28502976103
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered business/routine",
+      "sample_size": 193,
+      "minimum_sample_size": 30,
+      "status": "pass"
+    },
+    "connected_ms.business.routine.p90": {
+      "observed": 206312.00000000006,
+      "expected": 194618.06949972283,
+      "acceptance_range": [
+        135781.8341953429,
+        298339.8600007515
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered business/routine",
+      "sample_size": 193,
+      "minimum_sample_size": 30,
+      "status": "pass"
+    },
+    "connected_ms.business.periodic.mean": {
+      "observed": 96491.52542372882,
+      "expected": 83731.55911379571,
+      "acceptance_range": [
+        59357.87556561922,
+        108105.2426619722
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered business/periodic",
+      "sample_size": 59,
+      "minimum_sample_size": 30,
+      "status": "pass"
+    },
+    "connected_ms.business.periodic.p10": {
+      "observed": 42624.0,
+      "expected": 40327.967998726876,
+      "acceptance_range": [
+        36018.99219389801,
+        54119.24294179492
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered business/periodic",
+      "sample_size": 59,
+      "minimum_sample_size": 30,
+      "status": "pass"
+    },
+    "connected_ms.business.periodic.median": {
+      "observed": 74640.0,
+      "expected": 67389.49404355147,
+      "acceptance_range": [
+        48621.865383587094,
+        103062.01040537997
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered business/periodic",
+      "sample_size": 59,
+      "minimum_sample_size": 30,
+      "status": "pass"
+    },
+    "connected_ms.business.periodic.p90": {
+      "observed": 175460.00000000003,
+      "expected": 155694.4555997783,
+      "acceptance_range": [
+        87352.32530503548,
+        238675.88800060123
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered business/periodic",
+      "sample_size": 59,
+      "minimum_sample_size": 30,
+      "status": "pass"
+    },
+    "connected_ms.business.return.mean": {
+      "observed": 76679.67741935483,
+      "expected": 83731.55911379571,
+      "acceptance_range": [
+        59954.38286706887,
+        107508.73536052255
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered business/return",
+      "sample_size": 62,
+      "minimum_sample_size": 30,
+      "status": "pass"
+    },
+    "connected_ms.business.return.p10": {
+      "observed": 38580.0,
+      "expected": 40327.967998726876,
+      "acceptance_range": [
+        36018.99219389801,
+        53703.964328378854
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered business/return",
+      "sample_size": 62,
+      "minimum_sample_size": 30,
+      "status": "pass"
+    },
+    "connected_ms.business.return.median": {
+      "observed": 50590.0,
+      "expected": 67389.49404355147,
+      "acceptance_range": [
+        48979.67934928901,
+        101780.3225529669
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered business/return",
+      "sample_size": 62,
+      "minimum_sample_size": 30,
+      "status": "pass"
+    },
+    "connected_ms.business.return.p90": {
+      "observed": 160258.0,
+      "expected": 155694.4555997783,
+      "acceptance_range": [
+        88308.382206771,
+        238675.88800060123
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered business/return",
+      "sample_size": 62,
+      "minimum_sample_size": 30,
+      "status": "pass"
+    },
+    "connected_ms.administrative.periodic.mean": {
+      "observed": 41780.75471698113,
+      "expected": 45208.05589509892,
+      "acceptance_range": [
+        30951.047461350172,
+        59465.06432884767
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered administrative/periodic",
+      "sample_size": 53,
+      "minimum_sample_size": 30,
+      "status": "pass"
+    },
+    "connected_ms.administrative.periodic.p10": {
+      "observed": 20204.0,
+      "expected": 19008.05713993439,
+      "acceptance_range": [
+        16007.241783225656,
+        29016.67375923333
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered administrative/periodic",
+      "sample_size": 53,
+      "minimum_sample_size": 30,
+      "status": "pass"
+    },
+    "connected_ms.administrative.periodic.median": {
+      "observed": 37380.0,
+      "expected": 37062.42761958897,
+      "acceptance_range": [
+        24139.894050729305,
+        60457.38582533921
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered administrative/periodic",
+      "sample_size": 53,
+      "minimum_sample_size": 30,
+      "status": "pass"
+    },
+    "connected_ms.administrative.periodic.p90": {
+      "observed": 84548.00000000001,
+      "expected": 86201.30804970833,
+      "acceptance_range": [
+        48230.18351998548,
+        119567.08463533655
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered administrative/periodic",
+      "sample_size": 53,
+      "minimum_sample_size": 30,
+      "status": "pass"
+    },
+    "connected_ms.administrative.retry.mean": {
+      "observed": 53985.0,
+      "expected": 42382.55240165524,
+      "acceptance_range": [
+        0,
+        90987.07703867293
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered administrative/retry",
+      "sample_size": 4,
+      "minimum_sample_size": 30,
+      "status": "insufficient_sample"
+    },
+    "connected_ms.administrative.retry.p10": {
+      "observed": 39380.0,
+      "expected": 17820.053568688487,
+      "acceptance_range": [
+        15005.539171774053,
+        112095.39184562801
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered administrative/retry",
+      "sample_size": 4,
+      "minimum_sample_size": 30,
+      "status": "insufficient_sample"
+    },
+    "connected_ms.administrative.retry.median": {
+      "observed": 53700.0,
+      "expected": 34746.025893364655,
+      "acceptance_range": [
+        15005.539171774053,
+        112095.39184562801
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered administrative/retry",
+      "sample_size": 4,
+      "minimum_sample_size": 30,
+      "status": "insufficient_sample"
+    },
+    "connected_ms.administrative.retry.p90": {
+      "observed": 68818.0,
+      "expected": 80813.72629660156,
+      "acceptance_range": [
+        15005.539171774053,
+        112095.39184562801
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered administrative/retry",
+      "sample_size": 4,
+      "minimum_sample_size": 30,
+      "status": "insufficient_sample"
+    },
+    "connected_ms.administrative.routine.mean": {
+      "observed": 52995.59322033898,
+      "expected": 56510.06986887365,
+      "acceptance_range": [
+        39622.959594168744,
+        73397.18014357856
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered administrative/routine",
+      "sample_size": 59,
+      "minimum_sample_size": 30,
+      "status": "pass"
+    },
+    "connected_ms.administrative.routine.p10": {
+      "observed": 22964.0,
+      "expected": 23760.071424917984,
+      "acceptance_range": [
+        20014.05222903207,
+        35472.947926235785
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered administrative/routine",
+      "sample_size": 59,
+      "minimum_sample_size": 30,
+      "status": "pass"
+    },
+    "connected_ms.administrative.routine.median": {
+      "observed": 44040.0,
+      "expected": 46328.03452448621,
+      "acceptance_range": [
+        30849.622901241506,
+        73428.76465922782
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered administrative/routine",
+      "sample_size": 59,
+      "minimum_sample_size": 30,
+      "status": "pass"
+    },
+    "connected_ms.administrative.routine.p90": {
+      "observed": 99580.0,
+      "expected": 107751.63506213542,
+      "acceptance_range": [
+        61868.20886084519,
+        149453.8557941707
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered administrative/routine",
+      "sample_size": 59,
+      "minimum_sample_size": 30,
+      "status": "pass"
+    },
+    "connected_ms.business.retry.mean": {
+      "observed": 60867.5,
+      "expected": 78498.33666918348,
+      "acceptance_range": [
+        16474.730762309613,
+        140521.94257605734
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered business/retry",
+      "sample_size": 8,
+      "minimum_sample_size": 30,
+      "status": "insufficient_sample"
+    },
+    "connected_ms.business.retry.p10": {
+      "observed": 39368.0,
+      "expected": 37807.46999880644,
+      "acceptance_range": [
+        33766.55518177939,
+        99825.35204296798
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered business/retry",
+      "sample_size": 8,
+      "minimum_sample_size": 30,
+      "status": "insufficient_sample"
+    },
+    "connected_ms.business.retry.median": {
+      "observed": 48120.0,
+      "expected": 63177.65066582951,
+      "acceptance_range": [
+        33766.55518177939,
+        223759.89500056364
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered business/retry",
+      "sample_size": 8,
+      "minimum_sample_size": 30,
+      "status": "insufficient_sample"
+    },
+    "connected_ms.business.retry.p90": {
+      "observed": 104536.0,
+      "expected": 145963.55212479213,
+      "acceptance_range": [
+        44742.31183216521,
+        223759.89500056364
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered business/retry",
+      "sample_size": 8,
+      "minimum_sample_size": 30,
+      "status": "insufficient_sample"
+    },
+    "connected_ms.personal.routine.mean": {
+      "observed": 73644.0,
+      "expected": 90862.41325974169,
+      "acceptance_range": [
+        0,
+        210517.17584478145
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered personal/routine",
+      "sample_size": 5,
+      "minimum_sample_size": 30,
+      "status": "insufficient_sample"
+    },
+    "connected_ms.personal.routine.p10": {
+      "observed": 48756.0,
+      "expected": 34845.561298040724,
+      "acceptance_range": [
+        30023.490058139192,
+        216939.21733979494
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered personal/routine",
+      "sample_size": 5,
+      "minimum_sample_size": 30,
+      "status": "insufficient_sample"
+    },
+    "connected_ms.personal.routine.median": {
+      "observed": 76560.0,
+      "expected": 66100.2685911922,
+      "acceptance_range": [
+        30023.490058139192,
+        356381.82345970586
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered personal/routine",
+      "sample_size": 5,
+      "minimum_sample_size": 30,
+      "status": "insufficient_sample"
+    },
+    "connected_ms.personal.routine.p90": {
+      "observed": 98140.0,
+      "expected": 186563.46095125895,
+      "acceptance_range": [
+        33250.332491725334,
+        356381.82345970586
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered personal/routine",
+      "sample_size": 5,
+      "minimum_sample_size": 30,
+      "status": "insufficient_sample"
+    },
+    "connected_ms.emergency.burst.mean": {
+      "observed": 27614.545454545456,
+      "expected": 23185.311181404715,
+      "acceptance_range": [
+        6695.230706010356,
+        39675.391656799075
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered emergency/burst",
+      "sample_size": 11,
+      "minimum_sample_size": 30,
+      "status": "insufficient_sample"
+    },
+    "connected_ms.emergency.burst.p10": {
+      "observed": 7160.0,
+      "expected": 8423.335615820646,
+      "acceptance_range": [
+        6497.524272649666,
+        26665.90983190819
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered emergency/burst",
+      "sample_size": 11,
+      "minimum_sample_size": 30,
+      "status": "insufficient_sample"
+    },
+    "connected_ms.emergency.burst.median": {
+      "observed": 27620.0,
+      "expected": 19452.446785877146,
+      "acceptance_range": [
+        6497.524272649666,
+        58354.80604762876
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered emergency/burst",
+      "sample_size": 11,
+      "minimum_sample_size": 30,
+      "status": "insufficient_sample"
+    },
+    "connected_ms.emergency.burst.p90": {
+      "observed": 49060.0,
+      "expected": 44812.28088616378,
+      "acceptance_range": [
+        14164.086306577252,
+        58354.80604762876
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered emergency/burst",
+      "sample_size": 11,
+      "minimum_sample_size": 30,
+      "status": "insufficient_sample"
+    },
+    "connected_ms.administrative.return.mean": {
+      "observed": 50238.0,
+      "expected": 45208.05589509892,
+      "acceptance_range": [
+        22011.885283283485,
+        68404.22650691436
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered administrative/return",
+      "sample_size": 20,
+      "minimum_sample_size": 30,
+      "status": "insufficient_sample"
+    },
+    "connected_ms.administrative.return.p10": {
+      "observed": 18268.0,
+      "expected": 19008.05713993439,
+      "acceptance_range": [
+        16007.241783225656,
+        38105.814669137006
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered administrative/return",
+      "sample_size": 20,
+      "minimum_sample_size": 30,
+      "status": "insufficient_sample"
+    },
+    "connected_ms.administrative.return.median": {
+      "observed": 47270.0,
+      "expected": 37062.42761958897,
+      "acceptance_range": [
+        18496.845710048638,
+        90173.16588649097
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered administrative/return",
+      "sample_size": 20,
+      "minimum_sample_size": 30,
+      "status": "insufficient_sample"
+    },
+    "connected_ms.administrative.return.p90": {
+      "observed": 76000.00000000004,
+      "expected": 86201.30804970833,
+      "acceptance_range": [
+        36053.980793730574,
+        119567.08463533655
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered administrative/return",
+      "sample_size": 20,
+      "minimum_sample_size": 30,
+      "status": "insufficient_sample"
+    },
+    "connected_ms.personal.occasional.mean": {
+      "observed": 116494.34782608696,
+      "expected": 113578.01657467711,
+      "acceptance_range": [
+        64255.00008222955,
+        162901.03306712466
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered personal/occasional",
+      "sample_size": 46,
+      "minimum_sample_size": 30,
+      "status": "pass"
+    },
+    "connected_ms.personal.occasional.p10": {
+      "observed": 42720.0,
+      "expected": 43556.9516225509,
+      "acceptance_range": [
+        37534.36257267399,
+        66561.65163750299
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered personal/occasional",
+      "sample_size": 46,
+      "minimum_sample_size": 30,
+      "status": "pass"
+    },
+    "connected_ms.personal.occasional.median": {
+      "observed": 83870.0,
+      "expected": 82625.33573899024,
+      "acceptance_range": [
+        52643.08479042011,
+        150691.66991592
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered personal/occasional",
+      "sample_size": 46,
+      "minimum_sample_size": 30,
+      "status": "pass"
+    },
+    "connected_ms.personal.occasional.p90": {
+      "observed": 245320.0,
+      "expected": 233204.3261890737,
+      "acceptance_range": [
+        105518.42145462031,
+        445472.27932463237
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered personal/occasional",
+      "sample_size": 46,
+      "minimum_sample_size": 30,
+      "status": "pass"
+    },
+    "connected_ms.emergency.return.mean": {
+      "observed": 44346.666666666664,
+      "expected": 28535.767607882728,
+      "acceptance_range": [
+        0,
+        67371.52518098048
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered emergency/return",
+      "sample_size": 3,
+      "minimum_sample_size": 30,
+      "status": "insufficient_sample"
+    },
+    "connected_ms.emergency.return.p10": {
+      "observed": 21008.0,
+      "expected": 10367.18229639464,
+      "acceptance_range": [
+        8001.56833556882,
+        71816.68436631231
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered emergency/return",
+      "sample_size": 3,
+      "minimum_sample_size": 30,
+      "status": "insufficient_sample"
+    },
+    "connected_ms.emergency.return.median": {
+      "observed": 57040.0,
+      "expected": 23941.472967233407,
+      "acceptance_range": [
+        8001.56833556882,
+        71816.68436631231
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered emergency/return",
+      "sample_size": 3,
+      "minimum_sample_size": 30,
+      "status": "insufficient_sample"
+    },
+    "connected_ms.emergency.return.p90": {
+      "observed": 62608.0,
+      "expected": 55153.5764752785,
+      "acceptance_range": [
+        8001.56833556882,
+        71816.68436631231
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered emergency/return",
+      "sample_size": 3,
+      "minimum_sample_size": 30,
+      "status": "insufficient_sample"
+    },
+    "connected_ms.emergency.retry.mean": {
+      "observed": 28620.0,
+      "expected": 26752.282132390057,
+      "acceptance_range": [
+        0,
+        89801.21736759166
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered emergency/retry",
+      "sample_size": 1,
+      "minimum_sample_size": 30,
+      "status": "insufficient_sample"
+    },
+    "connected_ms.emergency.retry.p10": {
+      "observed": 28620.0,
+      "expected": 9719.233402869975,
+      "acceptance_range": [
+        7500.220314595768,
+        67329.3915934178
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered emergency/retry",
+      "sample_size": 1,
+      "minimum_sample_size": 30,
+      "status": "insufficient_sample"
+    },
+    "connected_ms.emergency.retry.median": {
+      "observed": 28620.0,
+      "expected": 22445.13090678132,
+      "acceptance_range": [
+        7500.220314595768,
+        67329.3915934178
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered emergency/retry",
+      "sample_size": 1,
+      "minimum_sample_size": 30,
+      "status": "insufficient_sample"
+    },
+    "connected_ms.emergency.retry.p90": {
+      "observed": 28620.0,
+      "expected": 51706.47794557359,
+      "acceptance_range": [
+        7500.220314595768,
+        67329.3915934178
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered emergency/retry",
+      "sample_size": 1,
+      "minimum_sample_size": 30,
+      "status": "insufficient_sample"
+    },
+    "connected_ms.personal.retry.mean": {
+      "observed": 80930.0,
+      "expected": 68146.80994480626,
+      "acceptance_range": [
+        0,
+        210036.1863581384
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered personal/retry",
+      "sample_size": 2,
+      "minimum_sample_size": 30,
+      "status": "insufficient_sample"
+    },
+    "connected_ms.personal.retry.p10": {
+      "observed": 53050.0,
+      "expected": 26134.17097353054,
+      "acceptance_range": [
+        22512.617543604392,
+        267291.3675947794
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered personal/retry",
+      "sample_size": 2,
+      "minimum_sample_size": 30,
+      "status": "insufficient_sample"
+    },
+    "connected_ms.personal.retry.median": {
+      "observed": 80930.0,
+      "expected": 49575.201443394144,
+      "acceptance_range": [
+        22512.617543604392,
+        267291.3675947794
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered personal/retry",
+      "sample_size": 2,
+      "minimum_sample_size": 30,
+      "status": "insufficient_sample"
+    },
+    "connected_ms.personal.retry.p90": {
+      "observed": 108810.0,
+      "expected": 139922.5957134442,
+      "acceptance_range": [
+        22512.617543604392,
+        267291.3675947794
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered personal/retry",
+      "sample_size": 2,
+      "minimum_sample_size": 30,
+      "status": "insufficient_sample"
+    },
+    "connected_ms.personal.return.mean": {
+      "observed": 110516.0,
+      "expected": 72689.93060779334,
+      "acceptance_range": [
+        0,
+        168417.74067582516
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered personal/return",
+      "sample_size": 5,
+      "minimum_sample_size": 30,
+      "status": "insufficient_sample"
+    },
+    "connected_ms.personal.return.p10": {
+      "observed": 38152.0,
+      "expected": 27876.449038432576,
+      "acceptance_range": [
+        24014.792046511353,
+        173555.37387183597
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered personal/return",
+      "sample_size": 5,
+      "minimum_sample_size": 30,
+      "status": "insufficient_sample"
+    },
+    "connected_ms.personal.return.median": {
+      "observed": 131720.0,
+      "expected": 52880.21487295375,
+      "acceptance_range": [
+        24014.792046511353,
+        285109.4587677647
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered personal/return",
+      "sample_size": 5,
+      "minimum_sample_size": 30,
+      "status": "insufficient_sample"
+    },
+    "connected_ms.personal.return.p90": {
+      "observed": 171436.0,
+      "expected": 149250.76876100717,
+      "acceptance_range": [
+        26596.26599338026,
+        285109.4587677647
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "answered personal/return",
+      "sample_size": 5,
+      "minimum_sample_size": 30,
+      "status": "insufficient_sample"
+    },
+    "connected_ms.all.mean": {
+      "observed": 85487.57062146893,
+      "expected": 83440.54389124966,
+      "acceptance_range": [
+        73438.37388628672,
+        93442.7138962126
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "all answered calls",
+      "sample_size": 531,
+      "minimum_sample_size": 30,
+      "status": "pass"
+    },
+    "connected_ms.all.p10": {
+      "observed": 29940.0,
+      "expected": 29559.72999193712,
+      "acceptance_range": [
+        17592.67253231854,
+        39946.552623649404
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "all answered calls",
+      "sample_size": 531,
+      "minimum_sample_size": 30,
+      "status": "pass"
+    },
+    "connected_ms.all.median": {
+      "observed": 64460.0,
+      "expected": 65863.37855198325,
+      "acceptance_range": [
+        58237.445653764014,
+        75237.04913686824
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "all answered calls",
+      "sample_size": 531,
+      "minimum_sample_size": 30,
+      "status": "pass"
+    },
+    "connected_ms.all.p90": {
+      "observed": 169200.0,
+      "expected": 161496.84593437807,
+      "acceptance_range": [
+        123414.41193665113,
+        252365.9461756312
+      ],
+      "unit": "ms",
+      "denominator": "connected calls",
+      "cohort": "all answered calls",
+      "sample_size": 531,
+      "minimum_sample_size": 30,
+      "status": "pass"
+    },
+    "offered_gap.mean": {
+      "observed": 913.9365609348915,
+      "expected": 914.7881190873678,
+      "acceptance_range": [
+        891.9589289192447,
+        937.6173092554909
+      ],
+      "unit": "s",
+      "denominator": "successive gaps including overnight",
+      "cohort": "primary offered arrivals",
+      "sample_size": 599,
+      "minimum_sample_size": 30,
+      "status": "pass"
+    },
+    "offered_gap.median": {
+      "observed": 127.0,
+      "expected": 142.45833333333334,
+      "acceptance_range": [
+        96.7917748216754,
+        188.12489184499128
+      ],
+      "unit": "s",
+      "denominator": "successive gaps including overnight",
+      "cohort": "primary offered arrivals",
+      "sample_size": 599,
+      "minimum_sample_size": 30,
+      "status": "pass"
+    },
+    "accepted_gap.mean": {
+      "observed": 913.9365609348915,
+      "expected": 914.7881190873678,
+      "acceptance_range": [
+        663.2618991474028,
+        1166.3143390273328
+      ],
+      "unit": "s",
+      "denominator": "successive gaps including overnight",
+      "cohort": "accepted",
+      "sample_size": 599,
+      "minimum_sample_size": 30,
+      "status": "pass"
+    },
+    "accepted_gap.median": {
+      "observed": 127.0,
+      "expected": 142.45833333333334,
+      "acceptance_range": [
+        61.17719148834206,
+        223.73947517832462
+      ],
+      "unit": "s",
+      "denominator": "successive gaps including overnight",
+      "cohort": "accepted",
+      "sample_size": 599,
+      "minimum_sample_size": 30,
+      "status": "pass"
+    },
+    "category.business": {
+      "observed": 0.5933333333333334,
+      "expected": 0.58,
+      "acceptance_range": [
+        0.4494022332815604,
+        0.7105977667184395
+      ],
+      "unit": "share",
+      "denominator": "accepted attempts",
+      "cohort": "all",
+      "sample_size": 600,
+      "minimum_sample_size": 30,
+      "status": "pass"
+    },
+    "category.administrative": {
+      "observed": 0.25833333333333336,
+      "expected": 0.25,
+      "acceptance_range": [
+        0.12928932188134523,
+        0.37071067811865477
+      ],
+      "unit": "share",
+      "denominator": "accepted attempts",
+      "cohort": "all",
+      "sample_size": 600,
+      "minimum_sample_size": 30,
+      "status": "pass"
+    },
+    "category.emergency": {
+      "observed": 0.028333333333333332,
+      "expected": 0.03,
+      "acceptance_range": [
+        0,
+        0.10785677655436823
+      ],
+      "unit": "share",
+      "denominator": "accepted attempts",
+      "cohort": "all",
+      "sample_size": 600,
+      "minimum_sample_size": 30,
+      "status": "pass"
+    },
+    "category.personal": {
+      "observed": 0.12,
+      "expected": 0.14,
+      "acceptance_range": [
+        0.033337255037664604,
+        0.24666274496233542
+      ],
+      "unit": "share",
+      "denominator": "accepted attempts",
+      "cohort": "all",
+      "sample_size": 600,
+      "minimum_sample_size": 30,
+      "status": "pass"
+    },
+    "outcome.answered": {
+      "observed": 0.885,
+      "expected": 0.8688616480014851,
+      "acceptance_range": [
+        0.8138429410010155,
+        0.9238803550019549
+      ],
+      "unit": "share",
+      "denominator": "accepted non-queue attempts",
+      "cohort": "ordinary",
+      "sample_size": 600,
+      "minimum_sample_size": 30,
+      "status": "pass"
+    },
+    "outcome.busy": {
+      "observed": 0.04,
+      "expected": 0.03642950473033184,
+      "acceptance_range": [
+        0.005840371458912562,
+        0.06701863800175112
+      ],
+      "unit": "share",
+      "denominator": "accepted non-queue attempts",
+      "cohort": "ordinary",
+      "sample_size": 600,
+      "minimum_sample_size": 30,
+      "status": "pass"
+    },
+    "outcome.no_answer": {
+      "observed": 0.04666666666666667,
+      "expected": 0.04917196635526825,
+      "acceptance_range": [
+        0.013936788670073294,
+        0.0844071440404632
+      ],
+      "unit": "share",
+      "denominator": "accepted non-queue attempts",
+      "cohort": "ordinary",
+      "sample_size": 600,
+      "minimum_sample_size": 30,
+      "status": "pass"
+    },
+    "outcome.rejected": {
+      "observed": 0.015,
+      "expected": 0.01821475236516592,
+      "acceptance_range": [
+        0,
+        0.040050208244149565
+      ],
+      "unit": "share",
+      "denominator": "accepted non-queue attempts",
+      "cohort": "ordinary",
+      "sample_size": 600,
+      "minimum_sample_size": 30,
+      "status": "pass"
+    },
+    "outcome.failed": {
+      "observed": 0.008333333333333333,
+      "expected": 0.01821475236516592,
+      "acceptance_range": [
+        0,
+        0.040050208244149565
+      ],
+      "unit": "share",
+      "denominator": "accepted non-queue attempts",
+      "cohort": "ordinary",
+      "sample_size": 600,
+      "minimum_sample_size": 30,
+      "status": "pass"
+    },
+    "outcome.canceled": {
+      "observed": 0.005,
+      "expected": 0.00910737618258296,
+      "acceptance_range": [
+        0,
+        0.0246195799523637
+      ],
+      "unit": "share",
+      "denominator": "accepted non-queue attempts",
+      "cohort": "ordinary",
+      "sample_size": 600,
+      "minimum_sample_size": 30,
+      "status": "pass"
+    }
+  },
+  "media_quality": {
+    "trace": "disabled",
+    "mos": "unavailable (no quality model configured)"
   }
 }

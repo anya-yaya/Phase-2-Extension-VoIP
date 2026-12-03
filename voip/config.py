@@ -6,6 +6,7 @@ from typing import NotRequired, TypedDict
 import ipaddress
 import json
 import math
+from statistics import NormalDist
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -193,6 +194,9 @@ def verify_profile_fields(cfg):
         timing = ("patience_median_seconds", "patience_sigma", "redial_window_minutes",
                   "service_target_seconds", "wrap_up_seconds", "redial_probability")
         require_fields(cfg["queue"], (*timing, "staffing"), "queue")
+        share = cfg["queue"].get("service_target_share", .8)
+        if not finite_number(share) or not 0 <= share <= 1:
+            raise ValueError("queue.service_target_share must be in [0, 1]")
         require_fields(cfg["queue"]["staffing"], (), "queue.staffing")
         for key in timing:
             if not finite_number(cfg["queue"][key]):
@@ -207,6 +211,44 @@ def verify_profile_fields(cfg):
             value = settings.get(key)
             if not finite_number(value) or (value < 0 if key == "sigma" else value <= 0):
                 raise ValueError(f"Invalid duration_model.{key}")
+
+
+def duration_quantile(settings, bounds, probability):
+    """Base seconds at a quantile of the category-truncated duration law."""
+    low, high = bounds
+    if settings is None:
+        return low + min(high - low, int(probability * (high - low + 1)))
+    if settings["kind"] == "lomax":
+        scale, shape = settings["scale_seconds"], settings["shape"]
+        if low == high:
+            raise ValueError("duration_model has no Lomax mass inside zero-width bounds")
+        # Conditional survival relative to low avoids subtracting two CDFs near one.
+        span = math.log1p((high - low) / (low + scale))
+        relative_mass = -math.expm1(-shape * span)
+        exponent = -math.log1p(-probability * relative_mass) / shape
+        return low + (low + scale) * math.expm1(exponent)
+    center, sigma = settings["median_seconds"], settings["sigma"]
+    if not sigma:
+        if low <= center <= high:
+            return center
+        raise ValueError("duration_model median outside category bounds with zero variance")
+    normal = NormalDist()
+    # Reflect upper-tail intervals so their CDF endpoints do not both round to one.
+    zlow, zhigh = [(math.log(x) - math.log(center)) / sigma if x else -math.inf for x in bounds]
+    reflected = zlow > 0
+    if reflected:
+        zlow, zhigh = -zhigh, -zlow
+        probability = 1 - probability
+    left, right = [.5 * math.erfc(-z / math.sqrt(2)) for z in (zlow, zhigh)]
+    point = left + probability * (right - left)
+    if left == right:
+        raise ValueError("duration_model has no representable lognormal mass inside category bounds")
+    if point <= left:
+        return high if reflected else low
+    if point >= right:
+        return low if reflected else high
+    z = normal.inv_cdf(point)
+    return math.exp(math.log(center) + sigma * (-z if reflected else z))
 
 
 def verify_model_fields(cfg, model):
@@ -276,6 +318,57 @@ def normalize_hours(values, field, minimum, maximum):
             raise ValueError(f"Duplicate hour {hour!r} in {field} after normalizing {key!r}")
         normalized[hour] = value
     return normalized
+
+
+def configured_hours(cfg):
+    """Positive traffic weights by local observation day and hour."""
+    weekday = date.fromisoformat(cfg["start_date"]).weekday()
+    for day in range(cfg["days"]):
+        dow = (weekday + day) % 7
+        for hour in range(24):
+            if "hour_weights" in cfg:
+                weight = cfg["day_weights"][dow] * cfg["hour_weights"].get(str(hour), 0)
+            else:
+                weight = 1 if hour in cfg["peak_hours"] else cfg["off_peak_weight"]
+                if dow >= 5:
+                    weight *= cfg["weekend_weight"]
+            if weight:
+                yield day, hour, weight
+
+
+def category_hours(cfg, name, rule):
+    if name == "support" and "queue" in cfg:
+        return {int(hour) for hour in cfg["queue"]["staffing"]}
+    return range(*rule["hours"])
+
+
+def answered_duration_fits(cfg, model, name, rule, intervals, outcomes):
+    queued = name == "support" and "queue" in cfg
+    hours = category_hours(cfg, name, rule)
+    settings = cfg.get("duration_model", {})
+    low = settings["median_seconds"] if settings.get("sigma") == 0 else rule["seconds"][0]
+    ordinary = {p for p, weight in rule["patterns"].items()
+                if weight and p not in {"retry", "return"} and
+                any(profile.get(p, 1) > 0 for profile in model["behavior"].values())}
+    for day, hour, _ in configured_hours(cfg):
+        if hour not in hours:
+            continue
+        available_ms = ((cfg["days"] - day) * 24 - hour) * 3_600_000
+        patterns = {"burst" if hour in cfg["peak_hours"] else "routine"} if queued else ordinary
+        # A return requires an earlier answered call in the same category.
+        # A retry can produce its first answer after an unsuccessful attempt.
+        retry = (cfg["queue"]["redial_probability"] if queued else
+                 cfg["retry_probability"] and any(outcomes.get(k) for k in RETRY_OUTCOMES))
+        if retry and session_target(cfg) >= 2:
+            patterns = patterns | {"retry"}
+        for pattern in patterns:
+            ms = low * model["patterns"][pattern] * 1000
+            # At least 600 ms of ringing/setup, and a preceding arrival for retries.
+            overhead = 600 + (2000 if queued else 1000) * (pattern == "retry")
+            if math.isfinite(ms) and any(max(1, round(ms / p)) * p + overhead <= available_ms
+                                         for p in intervals):
+                return True
+    return False
 
 
 def verify_config(cfg, model):
@@ -380,6 +473,11 @@ def verify_config(cfg, model):
     for codec, interval in model["codec_packet_ms"].items():
         if type(interval) is not int or interval <= 0:
             raise ValueError(f"Invalid packet interval for {codec}")
+    if staffing is not None:
+        cfg["queue"] = {**cfg["queue"], "staffing": staffing}
+    if hour_weights is not None:
+        cfg["hour_weights"] = hour_weights
+    answer_feasibility = []
     for name, category in model["categories"].items():
         for field in ("codecs", "signaling", "outcome"):
             for value in category[field].values():
@@ -390,16 +488,22 @@ def verify_config(cfg, model):
         signals = combine(cfg["signaling"], category["signaling"])
         outcomes = combine(cfg["outcomes"], category["outcome"])
         queued = name == "support" and "queue" in cfg
+        if queued or outcomes.get("answered", 0) > 0:
+            for probability in (.001, .999):
+                duration_quantile(cfg.get("duration_model"), category["seconds"], probability)
         if not any(signals.values()) or (not queued and not any(outcomes.values())):
             raise ValueError(f"No reachable signaling or outcome for {name}")
-        for signaling, weight in signals.items():
-            if weight and (queued or outcomes.get("answered")) and not media_options(
-                    cfg, model, category, signaling):
-                raise ValueError(f"No answered-call media for {name} with {signaling}")
-    if staffing is not None:
-        cfg["queue"] = {**cfg["queue"], "staffing": staffing}
-    if hour_weights is not None:
-        cfg["hour_weights"] = hour_weights
+        if queued or outcomes.get("answered"):
+            intervals = set()
+            for signaling, weight in signals.items():
+                if weight:
+                    options = media_options(cfg, model, category, signaling)
+                    if not options:
+                        raise ValueError(f"No answered-call media for {name} with {signaling}")
+                    intervals.update(model["codec_packet_ms"][codec] for codecs in options.values() for codec in codecs)
+            answer_feasibility.append(answered_duration_fits(cfg, model, name, category, intervals, outcomes))
+    if answer_feasibility and not any(answer_feasibility):
+        raise ValueError("No reachable answered duration fits the observation window")
     return networks
 
 
