@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phase 2 Extension Research Findings and Implementation</title>
+<style>
+  :root {color:#17263a;background:#edf3f6;font:16px/1.54 system-ui,sans-serif}
+  body {max-width:1040px;margin:2rem auto;padding:2.6rem min(5vw,3.5rem);background:white}
+  h1,h2,h3 {line-height:1.16;color:#173653} h1 {font-size:2.4rem;margin:.3rem 0 1rem}
+  h2 {margin:2rem 0 .7rem} h3 {margin:1.3rem 0 .5rem}
+  a {color:#12577d} table {border-collapse:collapse;width:100%;margin:1rem 0}
+  th,td {border:1px solid #d5dfe5;text-align:left;vertical-align:top;padding:.55rem .65rem}
+  th {background:#173653;color:white} tbody tr:nth-child(even) {background:#f2f6f8}
+  .metric td:not(:first-child) {white-space:nowrap} code {overflow-wrap:anywhere}
+  li {margin:.4rem 0} caption {text-align:left;font-weight:700;margin-bottom:.4rem}
+  @media(max-width:680px){body{margin:0;padding:1rem}h1{font-size:1.8rem}th,td{padding:.35rem;font-size:.85rem}}
+  @media print {body{margin:0;padding:0;max-width:none} :root{background:white;font-size:11pt} h2,h3{break-after:avoid} tr{break-inside:avoid} th{background:#e4ebf0;color:#17263a} a{color:inherit}}
+</style>
+<main>
+<h1>Phase 2 Extension Research Findings and Implementation</h1>
+<p>Development of an AI-Enabled Modular Framework for Synthetic VoIP Communication Data Generation</p>
+<p>The extension adds two scenario models to the existing generator and an offline, interactive dashboard. Enterprise uses an explicit reporting hierarchy. Customer Support uses a staffing and patience model to produce answered calls, abandoned attempts, and redials. Both export the finalized 18-column Phase 1 session schema. Scenario-specific research labels are stored in the companion context export.</p>
+
+<h2>1. Communication characterization and evidence transfer</h2>
+<table>
+<thead><tr><th>Characteristic</th><th>Research finding</th><th>Implemented decision</th></tr></thead>
+<tbody>
+<tr><td>Enterprise roles and direction</td><td>Josephs et al. found asymmetric upward and downward email activity. Reporting distance and frequency did not follow a universally monotonic relationship. Wen et al. found role- and time-dependent flows, including unusually strong ties for some groups. [7, 9]</td><td>Assign one CEO, five department managers, 44 employees and ten external contacts. Store supervisor IDs. Favor direct reports in both directions, with a modest extra upward multiplier. Retain same-level, cross-department, external and random contacts. Email results support the model structure qualitatively.</td></tr>
+<tr><td>Enterprise repeated contact and senior peers</td><td>Wang et al. compared multiple interaction channels and found useful hierarchy signals with channel-specific differences. Dong et al. observed a rich-club effect across CALL, SMS and email. Creamer et al. used response and network features to infer rank. Sims et al. documented departures from an idealized reporting structure. [4, 8, 11, 13]</td><td>Keep persistent frequent contacts and return calls. Add a preference for department-manager peers, and a weaker but positive cross-branch weight. Publish observed role direction and network views. The labels represent the generated org chart and are not inferred ranks.</td></tr>
+<tr><td>Enterprise call frequency and duration</td><td>Mattos et al. separately modeled holding times and inter-call intervals using carrier data, fitting a Pareto type II distribution to call holding times and considering exponential and Pareto alternatives for intervals across the carriers. [1]</td><td>Draw Enterprise media duration from a category-truncated Lomax distribution, scale 55 seconds and shape 1.8, then apply the existing pattern multiplier. These are synthetic parameters. Retain activity and repeat preferences and add 24-hour and weekday weights for scheduling.</td></tr>
+<tr><td>Support roles, frequency and time of day</td><td>Brown et al. separated arrivals, service and patience, finding evidence for time-varying arrival rates in a banking call center. Hou et al. found that time of day, day type, traffic and staffing help explain service level in a telecommunications center. The latter study reports a sharp rise around 09:00–10:00 in its data. [5, 15]</td><td>Assign one support manager, four team leads, 20 agents and 35 customers. Model staffed hours 08:00–22:00, overlapping agent shifts, separate Mon–Sun weights and reduced weekend demand. Weighted chronological arrival slots are conditional on the configured total. They do not constitute a fitted point process.</td></tr>
+<tr><td>Support duration, answer and abandonment</td><td>Brown et al. observed about 80% served and 20% abandoned among callers requesting an agent in their case study. The authors found a close but imperfect lognormal fit to service times and analyzed patience separately from waiting time. Hou et al. distinguish time-threshold service levels and discuss abandonment. [5, 15]</td><td>Draw category-bounded lognormal media durations, with a 175-second nominal median and 0.65 log-scale standard deviation before truncation or pattern scaling. Dispatch inbound customers to the eligible agent with the earliest availability. Use synthetic patience, wrap-up and redial rules. Measure service within 20 seconds of arrival as a share of offered calls. The study ratios were not used as output targets.</td></tr>
+<tr><td>Call timing and record compatibility</td><td>Versfeld et al. identify distinct signaling landmarks for alerting, progress and call termination in SIP detail records. Rizwan et al. illustrate how aggregated call-detail records support operational analysis. [6, 16]</td><td>Preserve total duration, media and ringing as distinct Phase 1 values. Record pre-alert queue wait and disposition in the context export and add auditable distribution and graph summaries. Actual signaling and packet captures are outside this metadata extension.</td></tr>
+</tbody>
+</table>
+<p>Neither research corpus establishes universal role proportions, codec shares, call categories, or hour-by-hour distributions for these synthetic organizations. The source studies inform choices of mechanism and distribution family. The JSON configurations contain the project’s tunable assumptions.</p>
+
+<h2>2. Changes implemented</h2>
+<h3>Enterprise communication</h3>
+<p>Employees report to their department manager, and each manager reports to the CEO. External contacts have no supervisor. Existing role and contact eligibility rules are combined with direct-report weight 3.0, an additional upward multiplier of 1.25, manager-peer weight 1.5, and cross-branch weight 0.8. The organizational chart is validated for missing supervisors and cycles. The profile retains business, administrative, emergency and personal categories and the existing signaling/media compatibility rules.</p>
+<h3>Customer Support communication</h3>
+<p>Team leads report to the support manager and agents report to team leads. Customers initiate queue calls. The profile uses one or two active seats per arrival hour, a nominal patience median of 72 seconds with log-scale standard deviation 0.75, and 25 seconds of wrap-up. An eligible customer with a completed abandonment can redial within 90 minutes, with 0.5 conditional selection probability. Redial may reach a different agent. Staff availability and release times are enforced for served queue calls. Internal business and administrative calls retain the rule-based outcome model, independent of queue staffing.</p>
+<p>A queued attempt’s total duration equals queue wait plus endpoint ringing plus connected media. An abandoned attempt maps to <code>canceled</code> and has zero ring time and zero connected media. Its queue wait can include an early-media announcement. Its callee identifies the modeled routing destination. A redial points to the prior canceled session. Queue dispatch is a simplified reservation model using the eligible roster at arrival. It does not model priority queues, transfers, IVR, or competition from internal calls.</p>
+<h3>Outputs and interface</h3>
+<p><code>users.csv</code> adds <code>reports_to_user_id</code>. The extension’s <code>session_context.csv</code> adds <code>reporting_relation</code>, <code>queue_wait_ms</code>, and <code>queue_status</code>. Session CSV and JSON preserve the 18-field Phase 1 contract. The dashboard loads data generated from both profiles. It filters by scenario, category, outcome and endpoint role. It includes temporal, duration, frequency, outcome, user, department, category, pair, repeat and internal/external views, along with threshold-filterable relationship graphs. Each graph has its own PNG export.</p>
+
+<h3>Participant identifiers and dialing addresses</h3>
+<p>Every call record, for SIP or H.323, uses <code>caller_id</code> and <code>callee_id</code> to reference <code>user_id</code> in the same run’s <code>users.csv</code>. Participant IDs start at <code>USR-0001</code> and increment sequentially, with the number padded to at least four digits.</p>
+<p>The participant directory stores two synthetic dialing addresses. The <code>extension</code> is 2000 plus the participant number, stored as text. The <code>sip_id</code> is a SIP URI built from the lowercase participant ID and its domain. Internal participants use <code>office.example</code>, and customers and external contacts use <code>customers.example</code>. For example, an internal <code>USR-0042</code> has extension <code>2042</code> and SIP address <code>sip:usr-0042@office.example</code>. Public telephone numbers are outside the model.</p>
+
+<h3 id="media-fields">Media fields by call outcome</h3>
+<p>The extension models one-way SIP early media as ringback during endpoint ringing on non-queued calls or an announcement during a positive queue wait. Both profiles use a 25% ringback probability. Customer Support uses an 80% announcement probability. Early media is capped at 5 seconds, fits within the applicable window, and is rounded down to whole codec packet intervals. When a call is answered, the model uses the same codec and media protocol for both phases. <a href="https://www.rfc-editor.org/rfc/rfc3960.html">RFC 3960</a></p>
+<p><code>answered</code> always has connected media and can also have early media. <code>rejected</code>, <code>canceled</code>, and <code>no_answer</code> can have early media only. <code>busy</code> and <code>failed</code> end during setup in this model and have no media. H.323 calls have no modeled early media. The context fields <code>early_media_duration_ms</code> and <code>early_media_packet_count</code> are both zero when early media is absent.</p>
+<p><code>duration_ms</code> equals setup (or queue wait) plus ringing plus connected media. Early media overlaps ringing or queue wait. To calculate connected media duration, subtract <code>early_media_duration_ms</code> from <code>media_duration_ms</code>.</p>
+<table>
+<thead><tr><th scope="col">Field</th><th scope="col"><code>answered</code></th><th scope="col">Unanswered with early media</th><th scope="col">Unanswered without media</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>media_duration_ms</code></th><td>Connected duration in whole codec packet intervals (at least one), plus any early-media duration.</td><td>Early-media duration only.</td><td><code>0</code></td></tr>
+<tr><th scope="row"><code>media_protocol</code></th><td colspan="2"><code>RTP</code> or <code>SRTP</code>, as allowed by the configured signaling protocol.</td><td><code>null</code> in JSON, blank in CSV.</td></tr>
+<tr><th scope="row"><code>codec</code></th><td colspan="2">A configured codec compatible with the selected signaling and media protocols.</td><td><code>null</code> in JSON, blank in CSV.</td></tr>
+<tr><th scope="row"><code>packet_count</code></th><td>Two packets per connected interval plus one per early-media interval.</td><td>One packet per early-media interval.</td><td><code>0</code></td></tr>
+<tr><th scope="row"><code>media_encryption_status</code></th><td colspan="2"><code>encrypted</code> for <code>SRTP</code> and <code>unencrypted</code> for <code>RTP</code>.</td><td><code>not_applicable</code></td></tr>
+<tr><th scope="row"><code>wav_file_ref</code></th><td>Placeholder path <code>audio/&lt;session_id&gt;.wav</code>.</td><td colspan="2"><code>null</code> in JSON, blank in CSV.</td></tr>
+</tbody>
+</table>
+
+<h3>Packet count estimation</h3>
+<p><code>packet_count</code> estimates the number of RTP or SRTP media packets sent across all modeled directions. Use the packetization interval for the selected codec from <code>config/model.json</code>. The calculation uses media duration. Setup, ringing, and queue wait contribute packets only when they carry modeled early media.</p>
+<pre>connected_ms = media_duration_ms - early_media_duration_ms
+packet_count = 2 × (connected_ms / interval_ms)
+             + (early_media_duration_ms / interval_ms)</pre>
+<p>The model counts one packet per direction per interval. Connected media is bidirectional, and early media is one-way. The generator rounds the modeled connected duration to the nearest whole interval, with a minimum of one interval for an answered call. It rounds early media down to whole intervals so it fits within ringing or queue wait. An attempt without media has a packet count of zero.</p>
+<p>At a 20 ms interval, 10 seconds of connected media and 2 seconds of early media produce 1,100 packets. For equal media durations and the same number of directions, a 20 ms interval produces 50% more packets than a 30 ms interval.</p>
+<p>The estimate is deterministic once the codec and media durations are selected. Seeded variation comes from codec selection, modeled media duration, and whether early media occurs. Packet loss is outside the current model. If loss is modeled later, record lost and received counts separately from the sent count.</p>
+
+<h3>Codec compatibility and usage</h3>
+<p>Codec use varies with endpoint capabilities, gateways, and deployment. In SIP deployments, G.711 (<code>PCMU</code> and <code>PCMA</code>) is a common interoperability choice. Compatible enterprise endpoints may use <code>G722</code> for wideband audio or <code>OPUS</code> on modern platforms. Some trunks and gateways still support <code>G729</code>. <a href="https://help.webex.com/en-us/article/gm3pa0/">Cisco Webex Calling audio specifications</a></p>
+<p>WebRTC endpoints must implement Opus, PCMU, and PCMA. RFC 7874 recommends offering Opus first when the endpoint can process audio above 8 kHz. <a href="https://www.rfc-editor.org/rfc/rfc7874.html">RFC 7874</a></p>
+<p>The categories below describe intended use in synthetic scenarios. Actual selection depends on the signaling and media compatibility matrix and the scenario's codec weights.</p>
+<table>
+<thead><tr><th scope="col">Category</th><th scope="col">Codecs</th><th scope="col">Intended use</th></tr></thead>
+<tbody>
+<tr><th scope="row">Common</th><td><code>PCMU</code>, <code>PCMA</code>, <code>OPUS</code></td><td>G.711 for telephony interoperability and Opus for WebRTC or compatible SIP endpoints.</td></tr>
+<tr><th scope="row">Occasional</th><td><code>G722</code>, <code>G729</code>, <code>AMR-NB</code>, <code>AMR-WB</code>, <code>SILK</code></td><td>G.722 for enterprise wideband, G.729 for selected trunks and gateways, AMR for mobile interworking, and SILK for specific voice platforms.</td></tr>
+<tr><th scope="row">Legacy</th><td><code>G723.1</code>, <code>ISAC</code>, <code>SPEEX</code>, <code>ILBC</code>, <code>GSM</code></td><td>Older endpoint and gateway scenarios. The current profiles leave these disabled.</td></tr>
+</tbody>
+</table>
+<p>The current model permits <code>PCMU</code>, <code>PCMA</code>, <code>OPUS</code>, <code>G722</code>, and <code>G729</code> for SIP over RTP or SRTP. H.323 over RTP allows the same set except Opus. The other eight codecs have packet intervals defined and are outside the compatibility matrix.</p>
+
+<h3 id="standards-traceability">Protocol and codec standards traceability</h3>
+<p>Specifications define the wire-level evidence behind the dataset fields. The generator models metadata using its own identity, timing, outcome, and packet-count rules.</p>
+<table>
+<thead><tr><th scope="col">Protocol</th><th scope="col">Specification</th><th scope="col">Schema influence</th><th scope="col">Consistency rule</th></tr></thead>
+<tbody>
+<tr><th scope="row">SIP</th><td><a href="https://www.rfc-editor.org/rfc/rfc3261.html">RFC 3261</a>, <a href="https://www.rfc-editor.org/rfc/rfc3960.html">RFC 3960</a></td><td><code>signaling_protocol</code>, participant <code>sip_id</code>. Signaling provides evidence for call outcome and timing.</td><td>SIP defines URIs, call signaling, and response codes. Early media can precede acceptance. The dataset defines its outcome mapping and timing boundaries. SIP Call-ID is a separate correlation value.</td></tr>
+<tr><th scope="row">H.323</th><td><a href="https://www.itu.int/rec/T-REC-H.323/en">ITU-T H.323</a>, <a href="https://www.itu.int/rec/T-REC-H.225.0/en">ITU-T H.225.0</a>, <a href="https://www.itu.int/rec/T-REC-H.245/en">ITU-T H.245</a></td><td><code>signaling_protocol</code>. Signaling and channel negotiation provide evidence for timing, outcome, codec, and media transport.</td><td>H.225.0 defines call signaling. H.245 defines capability exchange and logical channel control. The generator’s H.323 codec list and RTP-only configuration come from its model.</td></tr>
+<tr><th scope="row">SDP and offer/answer</th><td><a href="https://www.rfc-editor.org/rfc/rfc8866.html">RFC 8866</a>, <a href="https://www.rfc-editor.org/rfc/rfc3264.html">RFC 3264</a></td><td><code>codec</code>, <code>media_protocol</code>, and evidence for <code>media_encryption_status</code>.</td><td>Interpret dynamic payload types using the applicable negotiated mapping. The synthetic validator checks the configured matrix. Capture validation checks the actual media description.</td></tr>
+<tr><th scope="row">RTP and RTCP</th><td><a href="https://www.rfc-editor.org/rfc/rfc3550.html">RFC 3550</a>, <a href="https://www.rfc-editor.org/rfc/rfc3551.html">RFC 3551</a></td><td><code>media_protocol</code>. Headers and reports provide evidence for <code>codec</code>, <code>media_duration_ms</code>, and <code>packet_count</code>.</td><td>Use the applicable payload mapping and timestamp clock. The generator defines its own fixed-interval packet-count formula.</td></tr>
+<tr><th scope="row">SRTP</th><td><a href="https://www.rfc-editor.org/rfc/rfc3711.html">RFC 3711</a></td><td><code>media_protocol</code>, <code>media_encryption_status</code>.</td><td>Determine confidentiality from the protection in use. SRTP permits a NULL cipher. The prototype assumes confidentiality for all modeled SRTP.</td></tr>
+<tr><th scope="row">WebRTC audio</th><td><a href="https://www.rfc-editor.org/rfc/rfc7874.html">RFC 7874</a></td><td>Applies to a future WebRTC profile. Current exports have no WebRTC-specific field constraints.</td><td>Endpoints must implement Opus, PCMA, and PCMU. Individual sessions negotiate the codec in use.</td></tr>
+</tbody>
+</table>
+<p>The first five codecs below can populate <code>codec</code> in current exports. Their configured packet intervals affect <code>media_duration_ms</code> and <code>packet_count</code>. The eight catalog-only entries have no direct effect on current exports. Their rules apply if those codecs are enabled or analyzed in a capture.</p>
+<table>
+<thead><tr><th scope="col">Codec</th><th scope="col">Specification or official reference</th><th scope="col">Field interpretation or consistency rule</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>PCMU</code></th><td><a href="https://www.itu.int/rec/T-REC-G.711/en">ITU-T G.711</a>, <a href="https://www.rfc-editor.org/rfc/rfc3551.html">RFC 3551</a></td><td>μ-law PCM and its RTP mapping identify the codec.</td></tr>
+<tr><th scope="row"><code>PCMA</code></th><td><a href="https://www.itu.int/rec/T-REC-G.711/en">ITU-T G.711</a>, <a href="https://www.rfc-editor.org/rfc/rfc3551.html">RFC 3551</a></td><td>A-law PCM has a distinct RTP mapping from PCMU.</td></tr>
+<tr><th scope="row"><code>OPUS</code></th><td><a href="https://www.rfc-editor.org/rfc/rfc6716.html">RFC 6716</a>, <a href="https://www.rfc-editor.org/rfc/rfc7587.html">RFC 7587</a></td><td>Use the 48 kHz RTP timestamp clock. The model chooses a 20 ms packet interval.</td></tr>
+<tr><th scope="row"><code>G722</code></th><td><a href="https://www.itu.int/rec/T-REC-G.722/en">ITU-T G.722</a>, <a href="https://www.rfc-editor.org/rfc/rfc3551.html">RFC 3551</a></td><td>Use the 8 kHz RTP timestamp clock despite 16 kHz audio sampling.</td></tr>
+<tr><th scope="row"><code>G729</code></th><td><a href="https://www.itu.int/rec/T-REC-G.729/en">ITU-T G.729</a>, <a href="https://www.rfc-editor.org/rfc/rfc3551.html">RFC 3551</a></td><td>The codec uses 10 ms frames. The model fixes packets at the RTP profile’s 20 ms default interval.</td></tr>
+<tr><th scope="row"><code>G723.1</code></th><td><a href="https://www.itu.int/rec/T-REC-G.723.1/en">ITU-T G.723.1</a>, <a href="https://www.rfc-editor.org/rfc/rfc3551.html">RFC 3551</a></td><td>Uses 30 ms frames. Frame duration and packetization interval depend on how many frames are packed together.</td></tr>
+<tr><th scope="row"><code>AMR-NB</code></th><td><a href="https://www.3gpp.org/dynareport/26090.htm">3GPP TS 26.090</a>, <a href="https://www.rfc-editor.org/rfc/rfc4867.html">RFC 4867</a></td><td>Map negotiated AMR to AMR-NB and account for frame aggregation.</td></tr>
+<tr><th scope="row"><code>AMR-WB</code></th><td><a href="https://www.3gpp.org/dynareport/26190.htm">3GPP TS 26.190</a>, <a href="https://www.rfc-editor.org/rfc/rfc4867.html">RFC 4867</a></td><td>Distinguish AMR-WB from AMR and use its corresponding RTP clock.</td></tr>
+<tr><th scope="row"><code>SILK</code></th><td><a href="https://datatracker.ietf.org/doc/draft-vos-silk/">Expired SILK codec draft</a>, <a href="https://datatracker.ietf.org/doc/html/draft-spittka-silk-payload-format-00">expired RTP payload draft</a>, <a href="https://www.rfc-editor.org/rfc/rfc6716.html">RFC 6716</a></td><td>Standalone SILK needs its own payload mapping. Opus packets using the SILK mode still map to OPUS.</td></tr>
+<tr><th scope="row"><code>ISAC</code></th><td><a href="https://webrtc.googlesource.com/src.git/%2Bshow/cedabf3e2ee01939dcef2fef18c1be8515b09ecd/docs/faq.md">WebRTC project documentation</a></td><td>Implementation reference. Use the endpoint’s negotiated format and clock rate.</td></tr>
+<tr><th scope="row"><code>SPEEX</code></th><td><a href="https://www.rfc-editor.org/rfc/rfc5574.html">RFC 5574</a></td><td>Use the negotiated Speex payload format and clock rate.</td></tr>
+<tr><th scope="row"><code>ILBC</code></th><td><a href="https://www.rfc-editor.org/rfc/rfc3951.html">RFC 3951</a>, <a href="https://www.rfc-editor.org/rfc/rfc3952.html">RFC 3952</a></td><td>Use the applicable 20 ms or 30 ms frame mode when deriving timing.</td></tr>
+<tr><th scope="row"><code>GSM</code></th><td><a href="https://www.3gpp.org/dynareport/46010.htm">3GPP TS 46.010</a>, <a href="https://www.rfc-editor.org/rfc/rfc3551.html">RFC 3551</a></td><td>The cited RTP mapping refers to GSM Full Rate.</td></tr>
+</tbody>
+</table>
+
+<h3 id="pcap-mapping">Mapping session fields to real PCAP data</h3>
+<p>See the <a href="#standards-traceability">protocol and codec traceability tables</a> for the specifications behind capture interpretation.</p>
+<p>RTP-only captures describe observed media streams. Reconstructing call attempts, including those without media, requires decoded signaling or supplemental records. This table describes how to populate the 18 session fields from capture evidence. The prototype generates synthetic session metadata.</p>
+<table>
+<thead><tr><th scope="col">Session field</th><th scope="col">Extraction, inference, or generation rule</th><th scope="col">Is RTP alone sufficient?</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>session_id</code></th><td>Assign a dataset ID after grouping packets into call attempts. Extract SIP Call-ID separately for correlation.</td><td>No. An SSRC identifies an RTP stream source.</td></tr>
+<tr><th scope="row"><code>caller_id</code></th><td>Map the originating identity from signaling or a call-detail record (CDR) to the participant directory. SIP From is a candidate.</td><td>No.</td></tr>
+<tr><th scope="row"><code>callee_id</code></th><td>Map the intended or routed destination to the participant directory. The SIP Request-URI gives the requested target. Correlate the selected leg when routing or forking changes the destination.</td><td>No.</td></tr>
+<tr><th scope="row"><code>caller_ip</code></th><td>Extract source or destination IPs from packets and correlate them to the caller. Proxies, NAT, or relays can obscure the endpoint address.</td><td>Partial. RTP exposes observed media IPs. Caller attribution requires correlation.</td></tr>
+<tr><th scope="row"><code>callee_ip</code></th><td>Extract source or destination IPs from packets and correlate them to the callee, subject to the same capture-point limits.</td><td>Partial. RTP exposes observed media IPs. Callee attribution requires correlation.</td></tr>
+<tr><th scope="row"><code>start_time</code></th><td>Derive from the capture timestamp of the initial signaling request, such as the first SIP INVITE.</td><td>No. The first RTP packet marks a media boundary.</td></tr>
+<tr><th scope="row"><code>end_time</code></th><td>Derive from a defined signaling event, such as a terminal failure response or BYE on an established dialog.</td><td>No. The last observed RTP packet marks the end of visible media.</td></tr>
+<tr><th scope="row"><code>duration_ms</code></th><td>Subtract start_time from end_time using the signaling boundaries.</td><td>No for total call-attempt duration.</td></tr>
+<tr><th scope="row"><code>media_duration_ms</code></th><td>Estimate from grouped RTP streams, codec clock rates, and packet timing. Count overlapping directions once. Use signaling to distinguish early and connected media.</td><td>Yes, as an estimate for observed streams.</td></tr>
+<tr><th scope="row"><code>ring_duration_ms</code></th><td>Estimate the interval from the first observed alerting event, such as SIP 180 Ringing, to answer or termination.</td><td>No.</td></tr>
+<tr><th scope="row"><code>signaling_protocol</code></th><td>Identify SIP or H.323 from decoded signaling or trusted capture metadata.</td><td>No.</td></tr>
+<tr><th scope="row"><code>signaling_available</code></th><td>Derive a Boolean from whether usable signaling for the attempt is available in the input.</td><td>False for an RTP-only input.</td></tr>
+<tr><th scope="row"><code>media_protocol</code></th><td>Identify RTP from the stream. Confirm SRTP through negotiated transport, decryption context, or other reliable evidence.</td><td>Partial. Similar headers can appear in RTP and SRTP.</td></tr>
+<tr><th scope="row"><code>codec</code></th><td>Resolve the RTP payload type using a known static profile mapping or a negotiated mapping such as SDP a=rtpmap. Track mapping changes during the call.</td><td>Sometimes. Dynamic payload types usually require SDP or equivalent metadata.</td></tr>
+<tr><th scope="row"><code>call_outcome</code></th><td>Infer from correlated signaling, such as an accepted INVITE, busy response, or caller CANCEL. Distinguishing no answer from a routing timeout may require a termination cause or CDR.</td><td>No. Early RTP can precede answer. Multiple outcomes can produce no RTP.</td></tr>
+<tr><th scope="row"><code>media_encryption_status</code></th><td>Determine from transport negotiation or decryption evidence. Use not_applicable when evidence establishes that the attempt had no media.</td><td>Generally no. RTP-style headers alone are insufficient.</td></tr>
+<tr><th scope="row"><code>packet_count</code></th><td>Count captured media packets across attributed streams. For the schema's sent count, use a complete sender-side capture or corroborating sender statistics.</td><td>Yes for observed packets. A partial or receiver-side capture cannot establish the exact sent count.</td></tr>
+<tr><th scope="row"><code>wav_file_ref</code></th><td>Generate a reference after decoding captured audio and writing a WAV file. Encrypted audio requires the relevant keys. The synthetic generator emits placeholder paths.</td><td>Sometimes. Requires decodable payloads and a known codec mapping.</td></tr>
+</tbody>
+</table>
+<p>Preserve unknown values when evidence is incomplete. For example, zero captured RTP packets can reflect capture coverage. Record a sent count of zero only when the evidence supports it. Leave dynamic codec mappings unknown until they can be resolved.</p>
+<p>Protocol references. <a href="https://www.rfc-editor.org/rfc/rfc3261.html">SIP</a>, <a href="https://www.rfc-editor.org/rfc/rfc3550.html">RTP</a>, <a href="https://www.rfc-editor.org/rfc/rfc3551.html">RTP profiles</a>, <a href="https://www.rfc-editor.org/rfc/rfc8866.html">SDP</a>, <a href="https://www.rfc-editor.org/rfc/rfc3711.html">SRTP</a>, and <a href="https://www.rfc-editor.org/rfc/rfc3960.html">SIP early media</a>.</p>
+
+<h2>3. Validation and sample results</h2>
+<h3 id="validation-rules">Consistency validation rules</h3>
+<p>The <a href="#standards-traceability">protocol and codec traceability tables</a> connect specification requirements to schema fields.</p>
+<p>Protocol-derived rules describe behavior defined by a specification. Implementation-derived rules follow the dataset and export contract. Synthetic generation assumptions define the behavior of the configured scenarios. The status column distinguishes current validator checks from proposed checks and rules relevant to real captures.</p>
+<table>
+<thead><tr><th scope="col">Classification</th><th scope="col">Area</th><th scope="col">Rule</th><th scope="col">Current status</th><th scope="col">Basis</th></tr></thead>
+<tbody>
+<tr><td>Implementation-derived</td><th scope="row">Export and identity</th><td>Check the exact 18 session fields and their order, nonnegative integer durations and counts, unique run-scoped session IDs, and one matching context row per session. Compare serialized CSV and JSON for equivalent records, including blank CSV cells and JSON null for absent values.</td><td>Validator checks in-memory structure, values, and joins. Export writers serialize the formats. A read-back comparison is proposed.</td><td>Phase 1 export contract and generator writers</td></tr>
+<tr><td>Implementation-derived</td><th scope="row">References and hierarchy</th><td>Resolve caller and callee in the participant directory and match their IPs. Frequent contacts must exist, be distinct, and exclude the participant. Supervisor links must resolve and be acyclic.</td><td>Enforced.</td><td>Participant and session schema</td></tr>
+<tr><td>Implementation-derived</td><th scope="row">Timestamps</th><td>Use canonical UTC timestamps at millisecond precision. Require end time at or after start time and duration_ms equal to their difference.</td><td>Enforced. The generator also requires a strictly positive duration.</td><td>Session schema and timestamp formatter</td></tr>
+<tr><td>Implementation-derived</td><th scope="row">Configuration and context</th><td>Require enabled signaling, outcome, category, and relationship values and a known pattern. Check the prior count for the unordered endpoint pair and require a parent exactly for returns and retries. Set signaling_available to false in the metadata-only export.</td><td>Enforced.</td><td>Scenario profile, shared model, and context schema</td></tr>
+<tr><td>Implementation-derived</td><th scope="row">WAV reference</th><td>Require audio/&lt;session_id&gt;.wav for answered attempts and an empty reference for every unanswered attempt, including those with early media. The path is a placeholder.</td><td>Enforced.</td><td>Session export convention</td></tr>
+<tr><td>Protocol-derived</td><th scope="row">Media payload interpretation</th><td>Use a valid RTP payload mapping. Static assignments depend on the RTP profile. Interpret dynamic assignments using negotiated SDP or equivalent evidence.</td><td>Applies to real capture or packet validation. The synthetic validator checks codec names and compatibility rather than packet headers or SDP.</td><td><a href='https://www.rfc-editor.org/rfc/rfc3550.html'>RFC 3550</a>, <a href='https://www.rfc-editor.org/rfc/rfc3551.html'>RFC 3551</a>, <a href='https://www.rfc-editor.org/rfc/rfc8866.html'>RFC 8866</a></td></tr>
+<tr><td>Implementation-derived</td><th scope="row">Compatibility matrix</th><td>For any modeled media, require an enabled codec and media protocol allowed by the profile and the selected signaling-to-media mapping.</td><td>Enforced.</td><td>config/model.json and scenario codec and transport weights</td></tr>
+<tr><td>Protocol-derived</td><th scope="row">Early-media semantics</th><td>SIP media can occur before call acceptance. Media presence alone cannot determine whether the call was answered.</td><td>Represented by the model. Validation permits early-only media on eligible unanswered attempts.</td><td><a href='https://www.rfc-editor.org/rfc/rfc3960.html'>RFC 3960</a></td></tr>
+<tr><td>Protocol-derived</td><th scope="row">SRTP confidentiality</th><td>Determine confidentiality from the selected protection. SRTP supports payload encryption and also defines a NULL cipher.</td><td>Applies when validating real sessions. The synthetic profile uses the narrower convention below.</td><td><a href='https://www.rfc-editor.org/rfc/rfc3711.html#section-4.1.3'>RFC 3711 §4.1.3</a></td></tr>
+<tr><td>Synthetic generation assumption</td><th scope="row">Endpoints and limits</th><td>Require two distinct active participants, unique usable IPs in the configured documentation subnets, positive duration inside the observation window, and the configured daily outgoing limit.</td><td>Enforced.</td><td>Scenario profile and endpoint model. <a href='https://www.rfc-editor.org/rfc/rfc5737.html'>RFC 5737</a> defines the documentation blocks.</td></tr>
+<tr><td>Synthetic generation assumption</td><th scope="row">Timing arithmetic and ringing</th><td>Connected media equals total media minus early media. Elapsed time equals setup or queue wait plus ringing plus connected media. Early media overlaps ringing or queue wait. Validate setup and ringing against the generator’s outcome-specific rules.</td><td>Validator checks exact queue arithmetic and bounds connected media plus ringing by elapsed time. Explicit non-queued setup and per-outcome ringing range checks are proposed.</td><td>Generator timing and queue model</td></tr>
+<tr><td>Synthetic generation assumption</td><th scope="row">Media fields by outcome</th><td>Answered attempts require positive connected media, compatible codec and transport, and positive packet count. Unanswered attempts have zero connected media and can carry eligible early media. When no media exists, require zero media duration and packets, empty codec and protocol, and not_applicable encryption.</td><td>Enforced.</td><td>Connected and early-media model</td></tr>
+<tr><td>Synthetic generation assumption</td><th scope="row">Encryption labels</th><td>Use encrypted for modeled SRTP with confidentiality and unencrypted for modeled plain RTP. Use the schema’s string values.</td><td>Enforced.</td><td>Media protection convention</td></tr>
+<tr><td>Synthetic generation assumption</td><th scope="row">Early-media bounds and packet count</th><td>Require early media to be enabled for SIP and fit within the configured limit and ringing or queue wait. Require whole codec intervals. Count one packet per early interval and two per connected interval. Packet loss is outside the sent-count calculation.</td><td>Enforced.</td><td>Fixed-interval packetization and direction model</td></tr>
+<tr><td>Synthetic generation assumption</td><th scope="row">Parent relationships</th><td>Require an earlier parent whose end is at or before the child’s start. Returns reverse an answered parent’s endpoints. Ordinary retries repeat the direction of an unanswered parent. Queue redials keep the same customer and may change agents.</td><td>Validator checks timing, direction or customer, and parent outcome. Explicitly validating the parent’s abandoned queue disposition and configured redial window is proposed.</td><td>Call-history and redial model</td></tr>
+<tr><td>Synthetic generation assumption</td><th scope="row">Queue consistency</th><td>Require a valid queue disposition and customer-to-agent roles. Served attempts are answered. Abandoned attempts are canceled with zero ringing and connected media. Enforce wait-time arithmetic, customer attempt separation, and agent availability including wrap-up.</td><td>Validator checks roles, outcome and timing relationships, and availability. An exact served/abandoned enum check is proposed.</td><td>Support queue model</td></tr>
+</tbody>
+</table>
+<p>Structural inconsistency fails a generation run. Deviations in outcome, codec, or other sampled distributions are reported as diagnostics against conditional expectations. Valid seeded samples can vary.</p>
+
+<h3>Sample results</h3>
+<table class="metric">
+<thead><tr><th>Measure</th><th>Enterprise</th><th>Customer Support</th></tr></thead>
+<tbody>
+<tr><td>Users / attempts</td><td>60 / 600</td><td>60 / 600</td></tr>
+<tr><td>Answered across all categories</td><td>521 (86.8%)</td><td>532 (88.7%)</td></tr>
+<tr><td>Attempts with early media / unanswered with early media</td><td>101 / 4</td><td>90 / 40</td></tr>
+<tr><td>Weekend share</td><td>5.0%</td><td>16.0%</td></tr>
+<tr><td>Internal-to-external or external-to-internal calls</td><td>25.5%</td><td>88.8%</td></tr>
+<tr><td>Direct upward / downward calls</td><td>152 / 51</td><td>17 / 21</td></tr>
+<tr><td>Inbound queue offered / served / abandoned</td><td>—</td><td>519 / 468 / 51</td></tr>
+<tr><td>Queue redials / answered within 20 seconds as share of offered</td><td>—</td><td>50 / 83.6%</td></tr>
+</tbody>
+</table>
+<p>Both scenarios passed structural validation, including elapsed time, early-media windows, codec and encryption consistency, packet counts, roles, and context links. Queue checks cover customer-to-agent roles, zero ringing and connected media on abandoned attempts, redial ancestry, separate customer attempts, and agent availability including wrap-up. The reported sample rates characterize these seeds and configurations.</p>
+
+<h2>4. Review of all supplied research items</h2>
+<table>
+<thead><tr><th>Source</th><th>Finding and disposition</th></tr></thead>
+<tbody>
+<tr><td>[1] Mattos et al.</td><td>Separate per-user session statistics from packet traffic and use a heavy-tailed holding-time family. Implemented at session level for Enterprise.</td></tr>
+<tr><td>[2] Conway and Zhu</td><td>Combine reference audio, simulated QoS and objective speech assessment. Applicable to later audio and network evaluation. The uploaded file is a ScienceDirect preview with section snippets. The complete journal text was unavailable for verification.</td></tr>
+<tr><td>[3] Umer et al.</td><td>Flow features can support defensive detection without inspecting encrypted payloads. Background for downstream analysis. The extension focuses on ordinary call behavior.</td></tr>
+<tr><td>[4] Wang et al.</td><td>Communication graph structure differs by channel and can carry rank information. Motivates role-aware graph views and caution in transferring email findings to calls.</td></tr>
+<tr><td>[5] Hou et al.</td><td>Traffic, time and staffing affect service-level prediction. Applied through hour/day weights, staffing and time-to-answer reporting.</td></tr>
+<tr><td>[6] Rizwan et al.</td><td>Aggregated CDRs can drive performance diagnostics and prioritization. Informs separate analytics summaries. Cell-level machine learning is beyond this dataset.</td></tr>
+<tr><td>[7] Josephs et al.</td><td>Reporting direction, distance and reciprocity produce different patterns of enterprise interaction. Applied through a reporting graph, direction-dependent weights and retained peer/return interactions.</td></tr>
+<tr><td>[8] Creamer et al.</td><td>Response and topology features support rank estimation in Enron email. Informs preservation of history and role labels for later analysis.</td></tr>
+<tr><td>[9] Wen et al.</td><td>Directed frequency matrices reveal role- and time-dependent organizational communication. Applied through reporting-direction and department views.</td></tr>
+<tr><td>[10] Waki et al.</td><td>A finite-state ON/OFF model links voice payload size to packet behavior. Deferred to packet generation. Phase 1 packet counts retain the fixed-interval assumption.</td></tr>
+<tr><td>[11] Sims et al.</td><td>Formal line and matrix structures explain some ties, while informal traffic crosses organizational boundaries. Implemented as hierarchical preferences with cross-team alternatives.</td></tr>
+<tr><td>[12] Behan et al.</td><td>Stochastic session arrivals can approximate variable VoIP traffic. Informs time-varying weights. A fitted Markov-modulated arrival process is outside this implementation.</td></tr>
+<tr><td>[13] Dong et al.</td><td>High-status users showed greater connectivity to other high-status users across several channels. Applied as a bounded manager-peer preference and inspected through graph views.</td></tr>
+<tr><td>[14] Armar et al.</td><td>Loss, delay, and jitter are pertinent packet/network metrics. Deferred until the generator emits packet or audio evidence.</td></tr>
+<tr><td>[15] Brown et al.</td><td>Separate nonstationary arrivals, processing time and caller patience. Implemented with weighted time slots, bounded lognormal service time, and patience-based abandonment.</td></tr>
+<tr><td>[16] Versfeld et al.</td><td>SIP and RTP observations can construct detail records with distinct call timing measurements. Applied as timing and metadata discipline.</td></tr>
+</tbody>
+</table>
+
+<h2>References</h2>
+<p>Assignment source: <em>Phase 2 Extension</em>, supplied project brief, pp. 1–3.</p>
+<ol>
+<li>Mattos, C. I. de, Ribeiro, E. P., and Pedroso, C. M. (2010). <em>A New Model for VoIP Traffic Generation.</em> 7th International Telecommunications Symposium. Supplied paper, §§ III–VI. <a href="https://doi.org/10.1007/s11042-012-1243-5">Related expanded paper</a>.</li>
+<li>Conway, A. E., and Zhu, Y. (2003). <em>A simulation-based methodology and tool for automating the modeling and analysis of voice-over-IP perceptual quality.</em> Performance Evaluation, 54(2), 129–147. <a href="https://doi.org/10.1016/S0166-5316(03)00068-3">Publisher DOI</a>.</li>
+<li>Umer, M. F., Sher, M., and Bi, Y. (2018). <em>A two-stage flow-based intrusion detection model for next-generation networks.</em> PLOS ONE, 13(1), e0180945. <a href="https://doi.org/10.1371/journal.pone.0180945">DOI</a>.</li>
+<li>Wang, Y., Iliofotou, M., Faloutsos, M., and Wu, B. (2011). <em>Analyzing Interaction Communication Networks in Enterprises and Identifying Hierarchies.</em> IEEE Network Science Workshop, pp. 17–24. <a href="https://doi.org/10.1109/NSW.2011.6004653">DOI</a>.</li>
+<li>Hou, C., Cao, B., and Fan, J. (2021). <em>A data-driven method to predict service level for call centers.</em> IET Communications, data analysis and discussion. <a href="https://doi.org/10.1049/cmu2.12192">DOI</a>.</li>
+<li>Rizwan, A., Jaber, M., Filali, F., Imran, A., and Abu-Dayya, A. (2021). <em>A Zero-Touch Network Service Management Approach Using AI-Enabled CDR Analysis.</em> IEEE Access. <a href="https://doi.org/10.1109/ACCESS.2021.3129281">DOI</a>.</li>
+<li>Josephs, N., Peng, S., and Crawford, F. W. (2024). <em>Communication network dynamics in a large organizational hierarchy.</em> Annals of Applied Statistics, 18(4), 3007–3023. <a href="https://doi.org/10.1214/24-AOAS1919">DOI</a> · <a href="https://arxiv.org/abs/2208.01208">Supplied preprint version</a>.</li>
+<li>Creamer, G. G., Stolfo, S. J., Creamer, M., Hershkop, S., and Rowe, R. (2022). <em>Discovering Organizational Hierarchy through a Corporate Ranking Algorithm: The Enron Case.</em> Complexity, 8154476. <a href="https://doi.org/10.1155/2022/8154476">DOI</a>.</li>
+<li>Wen, T., Chen, Y.-W., Syed, T. A., and Ghataoura, D. (2025). <em>Examining communication network behaviors, structure and dynamics in an organizational hierarchy: A social network analysis approach.</em> Information Processing and Management, 62, 103927. <a href="https://doi.org/10.1016/j.ipm.2024.103927">DOI</a>.</li>
+<li>Waki, T., Miyata, S., Kitaguchi, Y., Baba, K., and Yamaoka, K. (2025). <em>Finite-State VoIP Traffic Model for Variable Voice Payload Size.</em> IEICE Transactions on Communications, E108-B(5). <a href="https://doi.org/10.23919/transcom.2024EBP3073">DOI</a>.</li>
+<li>Sims, B. H., Sinitsyn, N., and Eidenbenz, S. J. (2014). <em>Hierarchical and Matrix Structures in a Large Organizational Email Network: Visualization and Modeling Approaches.</em> <a href="https://arxiv.org/abs/1411.4314">Supplied preprint</a>.</li>
+<li>Behan, L., Rozhon, J., and Voznak, M. (2019). <em>Implementation of a VoIP simulation network by using stochastic process methods.</em> IEEE/ACM DS-RT. Supplied conference paper.</li>
+<li>Dong, Y., Tang, J., Chawla, N. V., Lou, T., Yang, Y., and Wang, B. (2015). <em>Inferring Social Status and Rich Club Effects in Enterprise Communication Networks.</em> PLOS ONE. <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC4379184/">Full article</a>.</li>
+<li>Armar, S., Sharma, R., and Shashi Raj, K. <em>Performance Evaluation of VoIP Networks: Simulation-Based Study and Analysis of Key Metrics.</em> Supplied paper.</li>
+<li>Brown, L., Gans, N., Mandelbaum, A., Sakov, A., Shen, H., Zeltyn, S., and Zhao, L. (2005). <em>Statistical Analysis of a Telephone Call Center: A Queueing-Science Perspective.</em> Journal of the American Statistical Association, 100(469), 36–50. Supplied manuscript dated 2004. <a href="https://doi.org/10.1198/016214504000001808">DOI</a>.</li>
+<li>Versfeld, D. J. J., Venter, W. C., Helberg, A. S. J., and Scholtz, F. J. (2003). <em>Voice over Internet Protocol Detail Records for the Session Initiation Protocol.</em> Transactions of the SA Institute of Electrical Engineers. Supplied paper.</li>
+</ol>
+</main>
+</html>

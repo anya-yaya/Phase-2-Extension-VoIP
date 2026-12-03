@@ -1,0 +1,576 @@
+{
+  "scenario": "Enterprise",
+  "seed": 142,
+  "structural_status": "passed",
+  "users": 60,
+  "sessions": 600,
+  "user_mix": {
+    "user_type": {
+      "internal": 50,
+      "external": 10
+    },
+    "role": {
+      "ceo": 1,
+      "department_manager": 5,
+      "employee": 44,
+      "external_contact": 10
+    },
+    "department": {
+      "Executive": 1,
+      "Engineering": 10,
+      "Operations": 10,
+      "IT": 10,
+      "Finance": 10,
+      "Administration": 9,
+      "": 10
+    },
+    "activity_level": {
+      "low": 14,
+      "medium": 30,
+      "high": 16
+    },
+    "behavior_profile": {
+      "periodic": 9,
+      "high": 9,
+      "low": 11,
+      "medium": 21,
+      "burst": 10
+    },
+    "active_days": {
+      "weekdays": 45,
+      "weekends": 3,
+      "both": 12
+    }
+  },
+  "active_users": 57,
+  "outgoing_calls_by_activity": {
+    "medium": 277,
+    "low": 77,
+    "high": 246
+  },
+  "calls_per_user_per_day": 1.4285714285714286,
+  "outgoing_call_scale": {
+    "requested_avg_daily_outgoing": 1.4285714286,
+    "target_sessions": 600,
+    "observed_avg_daily_outgoing": 1.4285714285714286,
+    "default_daily_cap": 12,
+    "observed_max_daily_outgoing": 7,
+    "by_role": {
+      "ceo": {
+        "users": 1,
+        "outgoing_attempts": 4,
+        "avg_daily_outgoing": 0.5714285714285714,
+        "daily_cap": 8,
+        "observed_max_daily_outgoing": 3
+      },
+      "department_manager": {
+        "users": 5,
+        "outgoing_attempts": 69,
+        "avg_daily_outgoing": 1.9714285714285715,
+        "daily_cap": 12,
+        "observed_max_daily_outgoing": 6
+      },
+      "employee": {
+        "users": 44,
+        "outgoing_attempts": 478,
+        "avg_daily_outgoing": 1.551948051948052,
+        "daily_cap": 12,
+        "observed_max_daily_outgoing": 7
+      },
+      "external_contact": {
+        "users": 10,
+        "outgoing_attempts": 49,
+        "avg_daily_outgoing": 0.7,
+        "daily_cap": 8,
+        "observed_max_daily_outgoing": 6
+      }
+    }
+  },
+  "local_hour_histogram": {
+    "8": 3,
+    "9": 60,
+    "10": 99,
+    "11": 73,
+    "12": 42,
+    "13": 45,
+    "14": 97,
+    "15": 77,
+    "16": 65,
+    "17": 37,
+    "18": 2
+  },
+  "weekend_call_share": 0.043333333333333335,
+  "category_counts": {
+    "business": 356,
+    "administrative": 155,
+    "personal": 72,
+    "emergency": 17
+  },
+  "pattern_counts": {
+    "routine": 283,
+    "periodic": 128,
+    "return": 99,
+    "retry": 19,
+    "occasional": 58,
+    "burst": 13
+  },
+  "outcome_counts": {
+    "answered": 531,
+    "failed": 5,
+    "rejected": 9,
+    "no_answer": 28,
+    "busy": 24,
+    "canceled": 3
+  },
+  "distribution_diagnostics": {
+    "roster_activity": {
+      "low": {
+        "observed": 14,
+        "conditional_expected": 15.0,
+        "outside_3sd_review_band": false
+      },
+      "medium": {
+        "observed": 30,
+        "conditional_expected": 33.0,
+        "outside_3sd_review_band": false
+      },
+      "high": {
+        "observed": 16,
+        "conditional_expected": 12.0,
+        "outside_3sd_review_band": false
+      }
+    },
+    "category": {
+      "business": {
+        "observed": 350,
+        "conditional_expected": 345.1,
+        "outside_3sd_review_band": false
+      },
+      "administrative": {
+        "observed": 150,
+        "conditional_expected": 148.75,
+        "outside_3sd_review_band": false
+      },
+      "emergency": {
+        "observed": 16,
+        "conditional_expected": 18.73,
+        "outside_3sd_review_band": false
+      },
+      "personal": {
+        "observed": 84,
+        "conditional_expected": 87.42,
+        "outside_3sd_review_band": false
+      }
+    },
+    "caller_activity": {
+      "medium": {
+        "observed": 212,
+        "conditional_expected": 208.8,
+        "outside_3sd_review_band": false
+      },
+      "low": {
+        "observed": 46,
+        "conditional_expected": 48.11,
+        "outside_3sd_review_band": false
+      },
+      "high": {
+        "observed": 224,
+        "conditional_expected": 225.1,
+        "outside_3sd_review_band": false
+      }
+    },
+    "relationship": {
+      "frequent": {
+        "observed": 96,
+        "conditional_expected": 88.77,
+        "outside_3sd_review_band": false
+      },
+      "team": {
+        "observed": 138,
+        "conditional_expected": 136.49,
+        "outside_3sd_review_band": false
+      },
+      "manager_employee": {
+        "observed": 82,
+        "conditional_expected": 78.66,
+        "outside_3sd_review_band": false
+      },
+      "external": {
+        "observed": 54,
+        "conditional_expected": 67.22,
+        "outside_3sd_review_band": false
+      },
+      "community": {
+        "observed": 18,
+        "conditional_expected": 19.84,
+        "outside_3sd_review_band": false
+      },
+      "cross_department": {
+        "observed": 65,
+        "conditional_expected": 63.96,
+        "outside_3sd_review_band": false
+      },
+      "random": {
+        "observed": 29,
+        "conditional_expected": 27.06,
+        "outside_3sd_review_band": false
+      }
+    },
+    "signaling": {
+      "SIP": {
+        "observed": 473,
+        "conditional_expected": 464.54,
+        "outside_3sd_review_band": false
+      },
+      "H.323": {
+        "observed": 127,
+        "conditional_expected": 135.46,
+        "outside_3sd_review_band": false
+      }
+    },
+    "outcome": {
+      "answered": {
+        "observed": 531,
+        "conditional_expected": 521.32,
+        "outside_3sd_review_band": false
+      },
+      "busy": {
+        "observed": 24,
+        "conditional_expected": 21.86,
+        "outside_3sd_review_band": false
+      },
+      "no_answer": {
+        "observed": 28,
+        "conditional_expected": 29.5,
+        "outside_3sd_review_band": false
+      },
+      "rejected": {
+        "observed": 9,
+        "conditional_expected": 10.93,
+        "outside_3sd_review_band": false
+      },
+      "failed": {
+        "observed": 5,
+        "conditional_expected": 10.93,
+        "outside_3sd_review_band": false
+      },
+      "canceled": {
+        "observed": 3,
+        "conditional_expected": 5.46,
+        "outside_3sd_review_band": false
+      }
+    },
+    "media": {
+      "RTP": {
+        "observed": 373,
+        "conditional_expected": 358.4,
+        "outside_3sd_review_band": false
+      },
+      "SRTP": {
+        "observed": 166,
+        "conditional_expected": 180.6,
+        "outside_3sd_review_band": false
+      }
+    },
+    "codec": {
+      "PCMU": {
+        "observed": 161,
+        "conditional_expected": 171.65,
+        "outside_3sd_review_band": false
+      },
+      "PCMA": {
+        "observed": 104,
+        "conditional_expected": 101.16,
+        "outside_3sd_review_band": false
+      },
+      "OPUS": {
+        "observed": 91,
+        "conditional_expected": 104.47,
+        "outside_3sd_review_band": false
+      },
+      "G722": {
+        "observed": 142,
+        "conditional_expected": 124.39,
+        "outside_3sd_review_band": false
+      },
+      "G729": {
+        "observed": 41,
+        "conditional_expected": 37.33,
+        "outside_3sd_review_band": false
+      }
+    }
+  },
+  "graph": {
+    "connected_components": 4,
+    "component_sizes": [
+      57,
+      1,
+      1,
+      1
+    ],
+    "community_sizes": {
+      "Executive": 1,
+      "Engineering": 10,
+      "Operations": 10,
+      "IT": 10,
+      "Finance": 10,
+      "Administration": 9,
+      "Partner West": 3,
+      "Partner South": 4,
+      "Partner North": 3
+    },
+    "inferred_community_sizes": [
+      57,
+      1,
+      1,
+      1
+    ],
+    "community_pair_agreement": 0.21242937853107344,
+    "intra_community_edge_density": 0.47368421052631576,
+    "inter_community_edge_density": 0.10246433203631647,
+    "degree_histogram": {
+      "0": 3,
+      "1": 1,
+      "2": 1,
+      "3": 1,
+      "4": 3,
+      "5": 4,
+      "6": 3,
+      "7": 6,
+      "8": 4,
+      "9": 4,
+      "10": 5,
+      "11": 9,
+      "12": 4,
+      "13": 5,
+      "14": 4,
+      "15": 1,
+      "16": 1,
+      "17": 1
+    },
+    "average_degree": 8.866666666666667,
+    "cross_type_call_share": 0.17666666666666667,
+    "intra_community_call_share": 0.595,
+    "inter_community_call_share": 0.405,
+    "repeat_call_share": 0.5566666666666666,
+    "frequent_contact_realization": 0.421875,
+    "configured_community_modularity": 0.24838882921589686
+  },
+  "graph_review": {
+    "cross_type_call_share": {
+      "observed": 0.17666666666666667,
+      "target_range": null,
+      "status": "no_configured_target"
+    },
+    "intra_community_edge_density": {
+      "observed": 0.47368421052631576,
+      "target_range": null,
+      "status": "no_configured_target"
+    },
+    "inter_community_edge_density": {
+      "observed": 0.10246433203631647,
+      "target_range": null,
+      "status": "no_configured_target"
+    },
+    "connected_components": {
+      "observed": 4,
+      "target_range": null,
+      "status": "no_configured_target"
+    },
+    "average_degree": {
+      "observed": 8.866666666666667,
+      "target_range": null,
+      "status": "no_configured_target"
+    },
+    "repeat_call_share": {
+      "observed": 0.5566666666666666,
+      "target_range": null,
+      "status": "no_configured_target"
+    },
+    "community_pair_agreement": {
+      "observed": 0.21242937853107344,
+      "target_range": null,
+      "status": "no_configured_target"
+    },
+    "intra_community_call_share": {
+      "observed": 0.595,
+      "target_range": null,
+      "status": "no_configured_target"
+    },
+    "inter_community_call_share": {
+      "observed": 0.405,
+      "target_range": null,
+      "status": "no_configured_target"
+    },
+    "configured_community_modularity": {
+      "observed": 0.24838882921589686,
+      "target_range": null,
+      "status": "no_configured_target"
+    },
+    "frequent_contact_realization": {
+      "observed": 0.421875,
+      "target_range": null,
+      "status": "no_configured_target"
+    },
+    "community_sizes": {
+      "Executive": {
+        "observed": 1,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "Engineering": {
+        "observed": 10,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "Operations": {
+        "observed": 10,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "IT": {
+        "observed": 10,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "Finance": {
+        "observed": 10,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "Administration": {
+        "observed": 9,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "Partner West": {
+        "observed": 3,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "Partner South": {
+        "observed": 4,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "Partner North": {
+        "observed": 3,
+        "target_range": null,
+        "status": "no_configured_target"
+      }
+    },
+    "degree_histogram": {
+      "0": {
+        "observed": 3,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "1": {
+        "observed": 1,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "2": {
+        "observed": 1,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "3": {
+        "observed": 1,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "4": {
+        "observed": 3,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "5": {
+        "observed": 4,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "6": {
+        "observed": 3,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "7": {
+        "observed": 6,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "8": {
+        "observed": 4,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "9": {
+        "observed": 4,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "10": {
+        "observed": 5,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "11": {
+        "observed": 9,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "12": {
+        "observed": 4,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "13": {
+        "observed": 5,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "14": {
+        "observed": 4,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "15": {
+        "observed": 1,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "16": {
+        "observed": 1,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "17": {
+        "observed": 1,
+        "target_range": null,
+        "status": "no_configured_target"
+      }
+    }
+  },
+  "notes": [
+    "Category comparison covers initial selections before history overrides.",
+    "Relationship comparison covers newly sampled links. Historical links inherit the parent relationship.",
+    "Caller activity comparison covers newly sampled callers. Return and retry callers come from history.",
+    "Roster activity comparison covers all assigned activity levels.",
+    "Distribution flags are descriptive diagnostics, not independent significance tests.",
+    "Network metrics describe a synthetic graph. No empirical ground truth is claimed."
+  ],
+  "reporting_relations": {
+    "downward": 52,
+    "external": 106,
+    "upward": 133,
+    "cross_community": 132,
+    "same_community": 177
+  },
+  "early_media_counts_by_outcome": {
+    "answered": 96,
+    "rejected": 1,
+    "no_answer": 6,
+    "canceled": 1
+  }
+}

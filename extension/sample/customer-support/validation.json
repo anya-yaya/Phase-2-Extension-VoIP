@@ -1,0 +1,570 @@
+{
+  "scenario": "Service Desk",
+  "seed": 183,
+  "structural_status": "passed",
+  "users": 60,
+  "sessions": 600,
+  "user_mix": {
+    "user_type": {
+      "internal": 25,
+      "external": 35
+    },
+    "role": {
+      "support_manager": 1,
+      "team_lead": 4,
+      "support_agent": 20,
+      "customer": 35
+    },
+    "department": {
+      "Support": 25,
+      "": 35
+    },
+    "activity_level": {
+      "medium": 30,
+      "high": 12,
+      "low": 18
+    },
+    "behavior_profile": {
+      "medium": 22,
+      "high": 6,
+      "periodic": 11,
+      "burst": 9,
+      "low": 12
+    },
+    "active_days": {
+      "weekdays": 5,
+      "both": 55
+    }
+  },
+  "active_users": 57,
+  "outgoing_calls_by_activity": {
+    "low": 151,
+    "medium": 315,
+    "high": 134
+  },
+  "calls_per_user_per_day": 1.4285714285714286,
+  "outgoing_call_scale": {
+    "requested_avg_daily_outgoing": 1.4285714286,
+    "target_sessions": 600,
+    "observed_avg_daily_outgoing": 1.4285714285714286,
+    "default_daily_cap": 12,
+    "observed_max_daily_outgoing": 10,
+    "by_role": {
+      "support_manager": {
+        "users": 1,
+        "outgoing_attempts": 4,
+        "avg_daily_outgoing": 0.5714285714285714,
+        "daily_cap": 8,
+        "observed_max_daily_outgoing": 3
+      },
+      "team_lead": {
+        "users": 4,
+        "outgoing_attempts": 50,
+        "avg_daily_outgoing": 1.7857142857142858,
+        "daily_cap": 10,
+        "observed_max_daily_outgoing": 6
+      },
+      "support_agent": {
+        "users": 20,
+        "outgoing_attempts": 26,
+        "avg_daily_outgoing": 0.18571428571428572,
+        "daily_cap": 8,
+        "observed_max_daily_outgoing": 2
+      },
+      "customer": {
+        "users": 35,
+        "outgoing_attempts": 520,
+        "avg_daily_outgoing": 2.122448979591837,
+        "daily_cap": 12,
+        "observed_max_daily_outgoing": 10
+      }
+    }
+  },
+  "local_hour_histogram": {
+    "8": 7,
+    "9": 45,
+    "10": 71,
+    "11": 83,
+    "12": 37,
+    "13": 50,
+    "14": 70,
+    "15": 70,
+    "16": 49,
+    "17": 46,
+    "18": 32,
+    "19": 26,
+    "20": 9,
+    "21": 5
+  },
+  "weekend_call_share": 0.19166666666666668,
+  "category_counts": {
+    "support": 520,
+    "administrative": 39,
+    "business": 41
+  },
+  "pattern_counts": {
+    "routine": 292,
+    "periodic": 19,
+    "return": 6,
+    "retry": 47,
+    "burst": 236
+  },
+  "outcome_counts": {
+    "answered": 534,
+    "canceled": 43,
+    "busy": 10,
+    "no_answer": 9,
+    "failed": 3,
+    "rejected": 1
+  },
+  "distribution_diagnostics": {
+    "roster_activity": {
+      "low": {
+        "observed": 18,
+        "conditional_expected": 15.0,
+        "outside_3sd_review_band": false
+      },
+      "medium": {
+        "observed": 30,
+        "conditional_expected": 33.0,
+        "outside_3sd_review_band": false
+      },
+      "high": {
+        "observed": 12,
+        "conditional_expected": 12.0,
+        "outside_3sd_review_band": false
+      }
+    },
+    "category": {
+      "support": {
+        "observed": 520,
+        "conditional_expected": 504.51,
+        "outside_3sd_review_band": false
+      },
+      "business": {
+        "observed": 39,
+        "conditional_expected": 42.3,
+        "outside_3sd_review_band": false
+      },
+      "administrative": {
+        "observed": 41,
+        "conditional_expected": 53.19,
+        "outside_3sd_review_band": false
+      }
+    },
+    "signaling": {
+      "SIP": {
+        "observed": 583,
+        "conditional_expected": 580.18,
+        "outside_3sd_review_band": false
+      },
+      "H.323": {
+        "observed": 17,
+        "conditional_expected": 19.82,
+        "outside_3sd_review_band": false
+      }
+    },
+    "media": {
+      "RTP": {
+        "observed": 429,
+        "conditional_expected": 418.64,
+        "outside_3sd_review_band": false
+      },
+      "SRTP": {
+        "observed": 147,
+        "conditional_expected": 157.36,
+        "outside_3sd_review_band": false
+      }
+    },
+    "codec": {
+      "PCMU": {
+        "observed": 228,
+        "conditional_expected": 230.35,
+        "outside_3sd_review_band": false
+      },
+      "PCMA": {
+        "observed": 147,
+        "conditional_expected": 155.47,
+        "outside_3sd_review_band": false
+      },
+      "OPUS": {
+        "observed": 152,
+        "conditional_expected": 141.45,
+        "outside_3sd_review_band": false
+      },
+      "G729": {
+        "observed": 49,
+        "conditional_expected": 48.73,
+        "outside_3sd_review_band": false
+      }
+    },
+    "caller_activity": {
+      "medium": {
+        "observed": 41,
+        "conditional_expected": 38.99,
+        "outside_3sd_review_band": false
+      },
+      "high": {
+        "observed": 21,
+        "conditional_expected": 22.98,
+        "outside_3sd_review_band": false
+      },
+      "low": {
+        "observed": 5,
+        "conditional_expected": 5.03,
+        "outside_3sd_review_band": false
+      }
+    },
+    "relationship": {
+      "frequent": {
+        "observed": 11,
+        "conditional_expected": 14.17,
+        "outside_3sd_review_band": false
+      },
+      "team": {
+        "observed": 28,
+        "conditional_expected": 21.6,
+        "outside_3sd_review_band": false
+      },
+      "manager_employee": {
+        "observed": 22,
+        "conditional_expected": 19.97,
+        "outside_3sd_review_band": false
+      },
+      "community": {
+        "observed": 1,
+        "conditional_expected": 5.02,
+        "outside_3sd_review_band": false
+      },
+      "random": {
+        "observed": 1,
+        "conditional_expected": 1.73,
+        "outside_3sd_review_band": false
+      },
+      "customer_support": {
+        "observed": 4,
+        "conditional_expected": 4.51,
+        "outside_3sd_review_band": false
+      }
+    },
+    "outcome": {
+      "answered": {
+        "observed": 57,
+        "conditional_expected": 60.63,
+        "outside_3sd_review_band": false
+      },
+      "busy": {
+        "observed": 10,
+        "conditional_expected": 7.45,
+        "outside_3sd_review_band": false
+      },
+      "no_answer": {
+        "observed": 9,
+        "conditional_expected": 7.45,
+        "outside_3sd_review_band": false
+      },
+      "rejected": {
+        "observed": 1,
+        "conditional_expected": 2.23,
+        "outside_3sd_review_band": false
+      },
+      "failed": {
+        "observed": 3,
+        "conditional_expected": 1.49,
+        "outside_3sd_review_band": false
+      },
+      "canceled": {
+        "observed": 0,
+        "conditional_expected": 0.74,
+        "outside_3sd_review_band": false
+      }
+    }
+  },
+  "graph": {
+    "connected_components": 4,
+    "component_sizes": [
+      57,
+      1,
+      1,
+      1
+    ],
+    "community_sizes": {
+      "Support": 1,
+      "Support team 1": 6,
+      "Support team 2": 6,
+      "Support team 3": 6,
+      "Support team 4": 6,
+      "Customer West": 14,
+      "Customer South": 10,
+      "Customer North": 11
+    },
+    "inferred_community_sizes": [
+      57,
+      1,
+      1,
+      1
+    ],
+    "community_pair_agreement": 0.20395480225988702,
+    "intra_community_edge_density": 0.05976095617529881,
+    "inter_community_edge_density": 0.21066491112574062,
+    "degree_histogram": {
+      "0": 3,
+      "3": 3,
+      "4": 1,
+      "6": 4,
+      "7": 5,
+      "8": 7,
+      "9": 8,
+      "10": 5,
+      "11": 5,
+      "12": 3,
+      "13": 3,
+      "16": 1,
+      "17": 2,
+      "18": 2,
+      "19": 1,
+      "24": 1,
+      "25": 1,
+      "26": 3,
+      "28": 1,
+      "30": 1
+    },
+    "average_degree": 11.166666666666666,
+    "cross_type_call_share": 0.885,
+    "intra_community_call_share": 0.04,
+    "inter_community_call_share": 0.96,
+    "repeat_call_share": 0.44166666666666665,
+    "frequent_contact_realization": 0.16145833333333334,
+    "configured_community_modularity": -0.0998752506126086
+  },
+  "graph_review": {
+    "cross_type_call_share": {
+      "observed": 0.885,
+      "target_range": null,
+      "status": "no_configured_target"
+    },
+    "intra_community_edge_density": {
+      "observed": 0.05976095617529881,
+      "target_range": null,
+      "status": "no_configured_target"
+    },
+    "inter_community_edge_density": {
+      "observed": 0.21066491112574062,
+      "target_range": null,
+      "status": "no_configured_target"
+    },
+    "connected_components": {
+      "observed": 4,
+      "target_range": null,
+      "status": "no_configured_target"
+    },
+    "average_degree": {
+      "observed": 11.166666666666666,
+      "target_range": null,
+      "status": "no_configured_target"
+    },
+    "repeat_call_share": {
+      "observed": 0.44166666666666665,
+      "target_range": null,
+      "status": "no_configured_target"
+    },
+    "community_pair_agreement": {
+      "observed": 0.20395480225988702,
+      "target_range": null,
+      "status": "no_configured_target"
+    },
+    "intra_community_call_share": {
+      "observed": 0.04,
+      "target_range": null,
+      "status": "no_configured_target"
+    },
+    "inter_community_call_share": {
+      "observed": 0.96,
+      "target_range": null,
+      "status": "no_configured_target"
+    },
+    "configured_community_modularity": {
+      "observed": -0.0998752506126086,
+      "target_range": null,
+      "status": "no_configured_target"
+    },
+    "frequent_contact_realization": {
+      "observed": 0.16145833333333334,
+      "target_range": null,
+      "status": "no_configured_target"
+    },
+    "community_sizes": {
+      "Support": {
+        "observed": 1,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "Support team 1": {
+        "observed": 6,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "Support team 2": {
+        "observed": 6,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "Support team 3": {
+        "observed": 6,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "Support team 4": {
+        "observed": 6,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "Customer West": {
+        "observed": 14,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "Customer South": {
+        "observed": 10,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "Customer North": {
+        "observed": 11,
+        "target_range": null,
+        "status": "no_configured_target"
+      }
+    },
+    "degree_histogram": {
+      "0": {
+        "observed": 3,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "3": {
+        "observed": 3,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "4": {
+        "observed": 1,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "6": {
+        "observed": 4,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "7": {
+        "observed": 5,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "8": {
+        "observed": 7,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "9": {
+        "observed": 8,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "10": {
+        "observed": 5,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "11": {
+        "observed": 5,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "12": {
+        "observed": 3,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "13": {
+        "observed": 3,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "16": {
+        "observed": 1,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "17": {
+        "observed": 2,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "18": {
+        "observed": 2,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "19": {
+        "observed": 1,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "24": {
+        "observed": 1,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "25": {
+        "observed": 1,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "26": {
+        "observed": 3,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "28": {
+        "observed": 1,
+        "target_range": null,
+        "status": "no_configured_target"
+      },
+      "30": {
+        "observed": 1,
+        "target_range": null,
+        "status": "no_configured_target"
+      }
+    }
+  },
+  "notes": [
+    "Category comparison covers initial selections before history overrides.",
+    "Relationship comparison covers newly sampled links. Historical links inherit the parent relationship.",
+    "Caller activity comparison covers newly sampled callers. Return and retry callers come from history.",
+    "Roster activity comparison covers all assigned activity levels.",
+    "Distribution flags are descriptive diagnostics, not independent significance tests.",
+    "Network metrics describe a synthetic graph. No empirical ground truth is claimed."
+  ],
+  "reporting_relations": {
+    "external": 531,
+    "downward": 16,
+    "upward": 22,
+    "same_community": 6,
+    "cross_community": 25
+  },
+  "early_media_counts_by_outcome": {
+    "answered": 30,
+    "canceled": 38,
+    "no_answer": 4
+  },
+  "queue": {
+    "offered": 520,
+    "served": 477,
+    "abandoned": 43,
+    "redials": 40,
+    "target_seconds": 20,
+    "served_within_target_share_of_offered": 0.8769230769230769,
+    "median_wait_ms": 0.0
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "run_id": "9f218111360f4bb2ae51468f22d4b156",
+  "scenario_id": "customer-support",
+  "generator_version": "2.1",
+  "schema_version": "phase1-18/v1",
+  "python_version": "3.13.5",
+  "seed": 183,
+  "profile_sha256": "9567265b673d620ac102d5afe8440d044a44a2dba84d9c14a2fe38353e7b861c",
+  "model_sha256": "d7e1f68e249e3cd047e4fd3dcde29ba04e787dac6ede7bbdb86d79b8734d8f04",
+  "peak_hours": [
+    10,
+    11,
+    14,
+    15
+  ],
+  "timezone": "Asia/Kolkata",
+  "files": {
+    "session_context.csv": "9b73449c33a560acc556c77319f6259c179d6af617cf0f01f0f1872d3f751f83",
+    "sessions.csv": "4f293f73cbe90f86fffc6fec8e2bb6ce4b646c0ec4f8aaacb5955ba17cf944dc",
+    "sessions.json": "a054ba682a2ffc1a260f056b313cc6dbbf8c79a902d971c972315548cca1fa11",
+    "users.csv": "a9289266b1925f41fdd3dcb44527283a0cb26586c8fad0f1237c86696aedfa43",
+    "validation.json": "efd15b8fe1c4a5b3179f740e4512372c65d18283c47814cfcecb5bb234de1888"
+  }
+}

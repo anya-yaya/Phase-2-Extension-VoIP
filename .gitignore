@@ -1,0 +1,22 @@
+# Python bytecode and test caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local virtual environments
+.venv/
+venv/
+
+# Local dataset publication locks
+.publish.lock
+
+# Generated baseline and validation outputs
+/generated/
+
+# Ignore generated scenario run outputs
+extension/sample/customer-support/runs/
+extension/sample/enterprise/runs/
+
+

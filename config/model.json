@@ -1,0 +1,244 @@
+{
+  "categories": {
+    "business": {
+      "seconds": [
+        45,
+        300
+      ],
+      "hours": [
+        9,
+        18
+      ],
+      "roles": [
+        "employee",
+        "manager",
+        "administrative_staff"
+      ],
+      "patterns": {
+        "routine": 7,
+        "periodic": 3
+      },
+      "outcome": {
+        "answered": 1.1
+      },
+      "signaling": {
+        "H.323": 1.3
+      },
+      "codecs": {
+        "G722": 1.5
+      }
+    },
+    "support": {
+      "seconds": [
+        60,
+        420
+      ],
+      "hours": [
+        8,
+        20
+      ],
+      "roles": [
+        "customer",
+        "support_agent"
+      ],
+      "patterns": {
+        "routine": 6,
+        "burst": 4
+      },
+      "outcome": {
+        "busy": 1.5,
+        "no_answer": 1.4
+      },
+      "signaling": {
+        "SIP": 1.3
+      },
+      "codecs": {
+        "PCMU": 1.4,
+        "PCMA": 1.3
+      }
+    },
+    "administrative": {
+      "seconds": [
+        20,
+        150
+      ],
+      "hours": [
+        9,
+        18
+      ],
+      "roles": [
+        "administrative_staff",
+        "manager",
+        "support_agent"
+      ],
+      "patterns": {
+        "periodic": 7,
+        "routine": 3
+      },
+      "outcome": {
+        "answered": 1.1
+      },
+      "signaling": {},
+      "codecs": {
+        "PCMA": 1.2
+      }
+    },
+    "emergency": {
+      "seconds": [
+        10,
+        90
+      ],
+      "hours": [
+        0,
+        24
+      ],
+      "roles": [
+        "employee",
+        "manager",
+        "administrative_staff",
+        "support_agent",
+        "customer"
+      ],
+      "patterns": {
+        "burst": 9,
+        "routine": 1
+      },
+      "outcome": {
+        "answered": 3,
+        "no_answer": 0.2
+      },
+      "signaling": {
+        "SIP": 1.3
+      },
+      "codecs": {
+        "PCMU": 1.2
+      }
+    },
+    "personal": {
+      "seconds": [
+        30,
+        360
+      ],
+      "hours": [
+        8,
+        21
+      ],
+      "roles": [
+        "employee",
+        "customer",
+        "administrative_staff",
+        "support_agent"
+      ],
+      "patterns": {
+        "occasional": 9,
+        "routine": 1
+      },
+      "outcome": {
+        "no_answer": 1.7
+      },
+      "signaling": {},
+      "codecs": {
+        "OPUS": 1.4
+      }
+    }
+  },
+  "activity": {
+    "low": 1,
+    "medium": 2,
+    "high": 4
+  },
+  "behavior": {
+    "low": {
+      "occasional": 3
+    },
+    "medium": {
+      "routine": 2
+    },
+    "high": {
+      "routine": 2,
+      "burst": 1.4
+    },
+    "burst": {
+      "burst": 3
+    },
+    "periodic": {
+      "periodic": 3
+    }
+  },
+  "patterns": {
+    "routine": 1,
+    "periodic": 0.8,
+    "burst": 0.65,
+    "occasional": 1.25,
+    "return": 0.8,
+    "retry": 0.75
+  },
+  "codec_packet_ms": {
+    "PCMU": 20,
+    "PCMA": 20,
+    "OPUS": 20,
+    "G722": 20,
+    "G729": 20,
+    "G723.1": 30,
+    "ISAC": 30,
+    "SILK": 20,
+    "AMR-NB": 20,
+    "AMR-WB": 20,
+    "SPEEX": 20,
+    "ILBC": 20,
+    "GSM": 20
+  },
+  "compatibility": {
+    "SIP": {
+      "RTP": [
+        "PCMU",
+        "PCMA",
+        "OPUS",
+        "G722",
+        "G729"
+      ],
+      "SRTP": [
+        "PCMU",
+        "PCMA",
+        "OPUS",
+        "G722",
+        "G729"
+      ]
+    },
+    "H.323": {
+      "RTP": [
+        "PCMU",
+        "PCMA",
+        "G722",
+        "G729"
+      ]
+    }
+  },
+  "rtp_formats": {
+    "PCMU": {
+      "clock_hz": 8000,
+      "payload_type": 0,
+      "frame_ms": 0.125
+    },
+    "PCMA": {
+      "clock_hz": 8000,
+      "payload_type": 8,
+      "frame_ms": 0.125
+    },
+    "OPUS": {
+      "clock_hz": 48000,
+      "payload_type": 111,
+      "frame_ms": 20
+    },
+    "G722": {
+      "clock_hz": 8000,
+      "payload_type": 9,
+      "frame_ms": 0.125
+    },
+    "G729": {
+      "clock_hz": 8000,
+      "payload_type": 18,
+      "frame_ms": 10
+    }
+  }
+}

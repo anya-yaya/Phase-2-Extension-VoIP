@@ -1,0 +1,24 @@
+{
+  "run_id": "e662a7ec2e1540b9b24afbf576b1f5f4",
+  "scenario_id": "enterprise",
+  "generator_version": "2.1",
+  "schema_version": "phase1-18/v1",
+  "python_version": "3.13.5",
+  "seed": 142,
+  "profile_sha256": "b89260aac5c50a572159e396880bc36552731f0993574037ef30b6c0f868f46a",
+  "model_sha256": "d7e1f68e249e3cd047e4fd3dcde29ba04e787dac6ede7bbdb86d79b8734d8f04",
+  "peak_hours": [
+    10,
+    11,
+    14,
+    15
+  ],
+  "timezone": "Asia/Kolkata",
+  "files": {
+    "session_context.csv": "a71f55f1babdd32fa6a05d1471cc2d9154afbb57468c85f1812f11c7ac9f3b83",
+    "sessions.csv": "0b4c66751717c60e0e5b07f1c521fb8e8451a14b461f6023e6752be9994ce326",
+    "sessions.json": "da77502f05dd871131f26892f12c4005b771220a8e7298aa96c23748a9fc8441",
+    "users.csv": "a131e0dab06f0fcbe0350864e56289af6bd8778be8c5f5ee144a4356690e333c",
+    "validation.json": "6febd4cc316c725b8e2d7a421804eba9e98e4956612f8922785da77490ef87c1"
+  }
+}

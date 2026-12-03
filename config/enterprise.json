@@ -1,0 +1,83 @@
+{
+  "scenario_id": "baseline-enterprise",
+  "seed": 42,
+  "start_date": "2026-01-05",
+  "days": 7,
+  "timezone": "Asia/Kolkata",
+  "sessions": 600,
+  "active_fraction": 0.95,
+  "max_daily_outgoing": 12,
+  "peak_hours": [
+    10,
+    11,
+    14,
+    15
+  ],
+  "off_peak_weight": 0.45,
+  "weekend_weight": 0.15,
+  "burst_hours": [
+    10,
+    15
+  ],
+  "periodic_hours": [
+    9,
+    16
+  ],
+  "repeat_pair_weight": 1.4,
+  "return_probability": 0.22,
+  "retry_probability": 0.35,
+  "frequent_contacts": 4,
+  "frequent_fraction": 0.8,
+  "population": {
+    "employee": 24,
+    "manager": 6,
+    "administrative_staff": 10,
+    "support_agent": 8,
+    "customer": 12
+  },
+  "categories": {
+    "business": 48,
+    "support": 18,
+    "administrative": 21,
+    "emergency": 5,
+    "personal": 8
+  },
+  "outcomes": {
+    "answered": 86,
+    "busy": 4,
+    "no_answer": 5,
+    "rejected": 2,
+    "failed": 2,
+    "canceled": 1
+  },
+  "signaling": {
+    "SIP": 80,
+    "H.323": 20
+  },
+  "media": {
+    "RTP": 58,
+    "SRTP": 42
+  },
+  "codecs": {
+    "PCMU": 32,
+    "PCMA": 18,
+    "OPUS": 25,
+    "G722": 18,
+    "G729": 7
+  },
+  "relationships": {
+    "frequent": 31,
+    "team": 20,
+    "manager_employee": 10,
+    "customer_support": 12,
+    "external": 7,
+    "community": 10,
+    "cross_department": 6,
+    "random": 4
+  },
+  "network": {
+    "internal": "192.0.2.0/24",
+    "external": "198.51.100.0/24"
+  },
+  "org": "Enterprise"
+}

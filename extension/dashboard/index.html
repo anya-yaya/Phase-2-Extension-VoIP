@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Synthetic VoIP Explorer</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="data.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <h1>Synthetic VoIP Explorer</h1>
+      <p>Compare Enterprise and Customer Support call activity.</p>
+    </div>
+  </header>
+  <main class="wrap">
+    <section class="controls" aria-label="Dataset filters">
+      <label>Scenario <select id="scenario"><option value="both">Compare both</option><option value="enterprise">Enterprise</option><option value="customer-support">Customer Support</option></select></label>
+      <label>Call category <select id="category"><option value="all">All categories</option></select></label>
+      <label>Outcome <select id="outcome"><option value="all">All outcomes</option></select></label>
+      <label>Endpoint role <select id="role"><option value="all">All roles</option></select></label>
+    </section>
+    <div id="summary" class="summary" aria-live="polite"></div>
+    <p class="hint">Hours use the scenario’s local timezone. Role and department counts include both participants. Hover over a bar or node for details.</p>
+    <section id="charts" class="grid" aria-label="Call visualizations"></section>
+    <section id="networks" class="grid" aria-label="Communication networks"></section>
+  </main>
+</body>
+</html>
