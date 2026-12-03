@@ -1,0 +1,129 @@
+{
+  "conference": {"enabled": true},
+  "scenario_id": "enterprise",
+  "seed": 142,
+  "start_date": "2026-01-05",
+  "days": 7,
+  "timezone": "Asia/Kolkata",
+  "avg_daily_outgoing": 1.4285714286,
+  "active_fraction": 0.95,
+  "max_daily_outgoing": 12,
+  "outgoing_role_weights": {
+    "ceo": 0.75,
+    "department_manager": 1.25,
+    "employee": 1,
+    "external_contact": 0.75
+  },
+  "max_daily_outgoing_by_role": {
+    "ceo": 8,
+    "external_contact": 8
+  },
+  "peak_hours": [
+    10,
+    11,
+    14,
+    15
+  ],
+  "off_peak_weight": 0.45,
+  "weekend_weight": 0.15,
+  "burst_hours": [
+    10,
+    15
+  ],
+  "periodic_hours": [
+    9,
+    16
+  ],
+  "repeat_pair_weight": 1.4,
+  "return_probability": 0.22,
+  "retry_probability": 0.35,
+  "frequent_contacts": 4,
+  "frequent_fraction": 0.8,
+  "population": {
+    "ceo": 1,
+    "department_manager": 5,
+    "employee": 44,
+    "external_contact": 10
+  },
+  "categories": {
+    "business": 58,
+    "administrative": 25,
+    "emergency": 3,
+    "personal": 14
+  },
+  "outcomes": {
+    "answered": 86,
+    "busy": 4,
+    "no_answer": 5,
+    "rejected": 2,
+    "failed": 2,
+    "canceled": 1
+  },
+  "signaling": {
+    "SIP": 80,
+    "H.323": 20
+  },
+  "media": {
+    "RTP": 58,
+    "SRTP": 42
+  },
+  "codecs": {
+    "PCMU": 32,
+    "PCMA": 18,
+    "OPUS": 25,
+    "G722": 18,
+    "G729": 7
+  },
+  "relationships": {
+    "frequent": 21,
+    "team": 26,
+    "manager_employee": 24,
+    "external": 10,
+    "community": 3,
+    "cross_department": 12,
+    "random": 4
+  },
+  "network": {
+    "internal": "192.0.2.0/24",
+    "external": "198.51.100.0/24"
+  },
+  "org": "Enterprise",
+  "hour_weights": {
+    "8": 0.35,
+    "9": 0.8,
+    "10": 1.25,
+    "11": 1.1,
+    "12": 0.55,
+    "13": 0.65,
+    "14": 1.15,
+    "15": 1.05,
+    "16": 0.8,
+    "17": 0.45,
+    "18": 0.16
+  },
+  "day_weights": [
+    1,
+    1.04,
+    1.03,
+    0.98,
+    0.79,
+    0.12,
+    0.08
+  ],
+  "early_media": {
+    "ringback_probability": 0.25,
+    "queue_announcement_probability": 0,
+    "max_duration_ms": 5000
+  },
+  "duration_model": {
+    "kind": "lomax",
+    "scale_seconds": 55,
+    "shape": 1.8
+  },
+  "hierarchy": {
+    "direct": 3,
+    "upward": 1.25,
+    "senior_peer": 1.5,
+    "cross_branch": 0.8
+  }
+}

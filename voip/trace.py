@@ -1,9 +1,13 @@
-"""Optional per-stream RTP timing and RTCP receiver-report metrics (JSONL v1)."""
+"""Optional RTP events and receiver summaries for direct and MCU media paths."""
 
 import json
 import random
+from bisect import bisect_right
+from collections import defaultdict
 from datetime import datetime
 from .config import finite_number
+from .population import conference_rng
+from .session import time_ms
 
 DEFAULT_NETWORK = {
     "delay_ms": 25, "jitter_ms": 0, "burst_start_probability": 0,
@@ -58,12 +62,15 @@ class TraceWriter:
                         for event in self.stream(key, begin, duration, ptime, hz, payload):
                             output.write(json.dumps(key | event, separators=(",", ":")) + "\n")
 
-    def stream(self, key, begin, duration, ptime, hz, payload):
-        network = self.network
+    def stream(self, key, begin, duration, ptime, hz, payload, *, network=None, rng=None, ssrc=None):
+        network = self.network if network is None else network
         if (network["delay_ms"] + network["jitter_ms"]) * hz > MAX_RTP_VALUE * 1000:
             raise ValueError(f"trace_network delay_ms + jitter_ms exceeds the RTP tick range at {hz} Hz")
-        rng = random.Random(f"{self.seed}:trace:{key['session_id']}:{key['phase']}:{key['direction']}")
-        seq, timestamp, ssrc = rng.getrandbits(16), rng.getrandbits(32), rng.getrandbits(32)
+        if rng is None:
+            rng = random.Random(f"{self.seed}:trace:{key['session_id']}:{key['phase']}:{key['direction']}")
+        seq, timestamp = rng.getrandbits(16), rng.getrandbits(32)
+        if ssrc is None:
+            ssrc = rng.getrandbits(32)
         arriving = []
         burst = False
         count = duration // ptime
@@ -108,3 +115,47 @@ class TraceWriter:
                    rtcp_cumulative_lost=missing if arriving else None,
                    rtcp_fraction_lost=min(255, max(0, missing) * 256 // expected) if expected else None,
                    rtcp_jitter_ticks=int(jitter) if arriving else None)
+
+
+class SpeechSources:
+    """Index half-open speech intervals once; a downlink carries one mix per packet."""
+    def __init__(self, participants):
+        self.bounds = defaultdict(dict)
+        for p in participants:
+            if p["endpoint_kind"] == "human":
+                self.bounds[p["session_id"]][p["participant_id"]] = [
+                    time_ms(spurt[key]) for spurt in p["talk_spurts"] for key in ("start_time", "end_time")]
+
+    def at(self, leg, stamp):
+        if leg["phase"] == "early":
+            return []
+        speakers = self.bounds[leg["session_id"]]
+        if leg["path_kind"] == "mcu_downlink":
+            candidates = (pid for pid in speakers if pid != leg["receiver_participant_id"])
+        else:
+            candidates = [leg["sender_participant_id"]]
+        return sorted(pid for pid in candidates if bisect_right(speakers[pid], stamp) % 2)
+
+
+def write_conference_trace(stage, run_id, cfg, model, settings, tables):
+    writer = TraceWriter(cfg, model, [], [])
+    speech = SpeechSources(tables["participants"])
+    user_ids = {p["participant_id"]: p["user_id"] for p in tables["participants"]}
+    with (stage / "media_trace.jsonl").open("w", encoding="utf-8") as out:
+        for leg in tables["media_streams"]:
+            key = dict(schema_version=2, run_id=run_id, session_id=leg["session_id"], stream_id=leg["stream_id"])
+            network = settings["media"]["network_profiles"][leg["network_profile_id"]]
+            uid = user_ids[leg["sender_participant_id"]] or user_ids[leg["receiver_participant_id"]]
+            rng = conference_rng(cfg["seed"], leg["session_id"], uid, "rtp/" + leg["stream_id"])
+            begin = time_ms(leg["start_time"])
+            for event in writer.stream(key, begin, time_ms(leg["end_time"]) - begin, leg["ptime_ms"],
+                                       leg["clock_hz"], leg["payload_type"], network=network, rng=rng, ssrc=leg["ssrc"]):
+                if event["kind"] == "rtp":
+                    event["talker_participant_ids"] = speech.at(leg, event["send_ms"])
+                else:
+                    ticks = event["rtcp_jitter_ticks"]
+                    leg.update(received_packet_count=event["received"], network_lost_packet_count=event["network_lost"],
+                               reordered_packet_count=event["reordered"], late_discard_count=event["late_discarded"],
+                               receiver_jitter_ticks=ticks,
+                               receiver_jitter_ms=None if ticks is None else ticks * 1000 / leg["clock_hz"])
+                out.write(json.dumps(key | event, separators=(",", ":")) + "\n")

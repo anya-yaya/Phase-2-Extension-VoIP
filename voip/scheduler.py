@@ -3,10 +3,11 @@ from heapq import merge
 from datetime import date, datetime, time, timedelta
 import math
 import random
-from .domain import RoutingDecision
+from .domain import RoutingDecision, direct_sidecars, iso_utc
 from .config import RETRY_OUTCOMES, choose, clock_zone, combine, outgoing_limit, session_target
-from .population import active, hierarchy_weight, relationship_pools, reporting_relation
-from .session import build_session
+from .population import (active, conference_rng, enterprise_invitees, hierarchy_weight, relationship_pools,
+                         reporting_relation, supervisor_candidates)
+from .session import build_session, conference_media
 
 
 def category_open(cfg, model, category, hour):
@@ -336,3 +337,133 @@ def generate(cfg, model, users, rng, audit, streams=None, *, offered_starts=None
         raise ValueError(f"Requested {target} sessions but only {len(sessions)} fit the sampled schedule "
                          f"after bounded replenishment. Rejected arrivals: {dict(rejected)}")
     return sessions, context
+
+
+def primary_calendar(cfg, sessions, context):
+    calendar = LineCalendar(cfg.get("line_capacity", 1))
+    for row, detail in zip(sessions, context, strict=True):
+        start, end = (datetime.fromisoformat(row[k]) for k in ("start_time", "end_time"))
+        calendar.reserve(row["caller_id"], start, end)
+        if detail.get("queue_status") == "abandoned":
+            continue
+        if detail.get("queue_status") == "served":
+            start += timedelta(milliseconds=detail["queue_wait_ms"])
+            end += timedelta(seconds=cfg["queue"]["wrap_up_seconds"])
+        calendar.reserve(row["callee_id"], start, end)
+    return calendar
+
+
+def on_shift(user, start, end, zone):
+    cursor = start
+    while cursor < end:
+        local = cursor.astimezone(zone)
+        if not active(user, local):
+            return False
+        cursor += timedelta(hours=1) - timedelta(minutes=local.minute, seconds=local.second,
+                                                 microseconds=local.microsecond)
+    return True
+
+
+def attendance_proposal(cfg, settings, session, uid, support):
+    sid = session["session_id"]
+    rng = lambda purpose: conference_rng(cfg["seed"], sid, uid, purpose)
+    answer = datetime.fromisoformat(session["answer_time"])
+    end = datetime.fromisoformat(session["end_time"])
+    minimum = settings["min_attendance_ms"]
+    rules = settings["support" if support else "enterprise"]
+    late = support or rng("late").random() < rules["late_join_probability"]
+    early = not support and rng("early").random() < rules["early_leave_probability"]
+    rejoin = not support and rng("rejoin").random() < rules["rejoin_probability"]
+    delay_key = "join_after_answer_ms_range" if support else "late_join_delay_ms_range"
+    low, high = rules[delay_key]
+    delay = rng("join_delay").randint(max(low, int(support and high > 0)), high) if late else 0
+    before_end = rng("leave_offset").randint(*rules["leave_before_end_ms_range"]) if early else 0
+    gap = rng("gap").randint(*rules["rejoin_gap_ms_range"]) if rejoin else 0
+    available = session["connected_duration_ms"] - delay - before_end
+    plan = dict(user_id=uid, late_join=late, early_leave=early, rejoin=rejoin, join_delay_ms=delay,
+                leave_before_end_ms=before_end, rejoin_gap_ms=gap, intervals=[])
+    if (support and delay == 0) or available < minimum or (rejoin and available < 2 * minimum + gap):
+        return plan
+    start = answer + timedelta(milliseconds=delay)
+    finish = end - timedelta(milliseconds=before_end)
+    spans = [(start, finish)]
+    if rejoin:
+        split = start + timedelta(milliseconds=rng("split").randint(minimum, available - gap - minimum))
+        spans = [(start, split), (split + timedelta(milliseconds=gap), finish)]
+    plan["intervals"] = [dict(interval_index=i, joined_at=iso_utc(a), left_at=iso_utc(b))
+                         for i, (a, b) in enumerate(spans)]
+    return plan
+
+
+def schedule_conferences(cfg, model, settings, users, sessions, context):
+    tables = direct_sidecars(sessions, context, model)
+    calendar = primary_calendar(cfg, sessions, context)
+    details = {row["session_id"]: row for row in context}
+    support = "queue" in cfg
+    rules = settings["support" if support else "enterprise"]
+    zone = clock_zone(cfg["timezone"])
+    answered = (s for s in tables["sessions_v2"] if s["answer_time"])
+    for s in sorted(answered, key=lambda row: (row["answer_time"], row["session_id"])):
+        sid = s["session_id"]
+        detail = details[sid]
+        if support:
+            if detail.get("queue_status") != "served":
+                continue
+        elif detail["category"] not in rules["eligible_categories"]:
+            continue
+        selected = conference_rng(cfg["seed"], sid, "", "selection").random() < rules["selection_probability"]
+        decision = dict(session_id=sid, conference_id=None, selected=selected, decision="not_selected",
+                        requested_humans=None, candidates=[])
+        tables["conference_decisions"].append(decision)
+        # Evaluate support availability even on unselected offers. This supplies the
+        # opportunity denominator for the realized barge-in target without reserving a line.
+        if not selected and not support:
+            continue
+        if support:
+            target = 3
+            order = supervisor_candidates(users, s["callee_id"], rules["supervisor_roles"])
+        else:
+            target = conference_rng(cfg["seed"], sid, "", "size").randint(*rules["human_count_range"])
+            order = enterprise_invitees(users, s, rules["invitee_weights"], cfg["seed"])
+        decision["requested_humans"] = target if selected else None
+        admitted = []
+        for uid in order:
+            plan = attendance_proposal(cfg, settings, s, uid, support)
+            spans = [(datetime.fromisoformat(i["joined_at"]), datetime.fromisoformat(i["left_at"]))
+                     for i in plan["intervals"]]
+            if not spans:
+                status = "insufficient_time"
+            elif not all(on_shift(users[uid], a, b, zone) for a, b in spans):
+                status = "off_shift"
+            elif not all(calendar.fits(uid, a, b) for a, b in spans):
+                status = "line_busy"
+            else:
+                status = "admitted" if selected else "available"
+            plan["status"] = status
+            decision["candidates"].append(plan)
+            if status == "available":
+                break
+            if status == "admitted":
+                for a, b in spans:
+                    calendar.reserve(uid, a, b)
+                admitted.append(plan)
+                if len(admitted) == target - 2:
+                    break
+        if not selected:
+            continue
+        if not admitted:
+            candidates = decision["candidates"]
+            short = candidates and all(p["status"] == "insufficient_time" for p in candidates)
+            decision["decision"] = "insufficient_time" if short else "no_available_candidate"
+            continue
+        bridge_start = min(p["intervals"][0]["joined_at"] for p in admitted)
+        s.update(session_kind="support_barge_in" if support else "enterprise_meeting",
+                 conference_id=f"{sid}/conference", mcu_start_time=bridge_start,
+                 human_participant_count=2 + len(admitted))
+        decision.update(decision="admitted", conference_id=s["conference_id"])
+        for plan in admitted:
+            tables["participants"].append(dict(participant_id=f"{sid}/{plan['user_id']}", session_id=sid,
+                user_id=plan["user_id"], endpoint_kind="human", session_role="supervisor" if support else "invitee",
+                can_send=True, can_receive=True, attendance_intervals=plan["intervals"], talk_spurts=[]))
+    conference_media(cfg, model, settings, users, sessions, details, tables)
+    return tables

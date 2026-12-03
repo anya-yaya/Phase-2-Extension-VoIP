@@ -1,0 +1,149 @@
+{
+  "conference": {"enabled": true},
+  "scenario_id": "customer-support",
+  "seed": 183,
+  "start_date": "2026-01-05",
+  "days": 7,
+  "timezone": "Asia/Kolkata",
+  "avg_daily_outgoing": 1.4285714286,
+  "active_fraction": 0.95,
+  "max_daily_outgoing": 12,
+  "outgoing_role_weights": {
+    "support_manager": 0.75,
+    "team_lead": 1.25,
+    "support_agent": 1,
+    "customer": 1
+  },
+  "max_daily_outgoing_by_role": {
+    "support_manager": 8,
+    "team_lead": 10,
+    "support_agent": 8
+  },
+  "peak_hours": [
+    10,
+    11,
+    14,
+    15
+  ],
+  "off_peak_weight": 0.45,
+  "weekend_weight": 0.65,
+  "burst_hours": [
+    10,
+    15
+  ],
+  "periodic_hours": [
+    9,
+    16
+  ],
+  "repeat_pair_weight": 1.4,
+  "return_probability": 0.22,
+  "retry_probability": 0.35,
+  "frequent_contacts": 4,
+  "frequent_fraction": 0.8,
+  "population": {
+    "support_manager": 1,
+    "team_lead": 4,
+    "support_agent": 20,
+    "customer": 35
+  },
+  "categories": {
+    "support": 80,
+    "business": 10,
+    "administrative": 10
+  },
+  "outcomes": {
+    "answered": 74,
+    "busy": 10,
+    "no_answer": 10,
+    "rejected": 3,
+    "failed": 2,
+    "canceled": 1
+  },
+  "signaling": {
+    "SIP": 96,
+    "H.323": 4
+  },
+  "media": {
+    "RTP": 72,
+    "SRTP": 28
+  },
+  "codecs": {
+    "PCMU": 35,
+    "PCMA": 25,
+    "OPUS": 30,
+    "G729": 10
+  },
+  "relationships": {
+    "frequent": 18,
+    "team": 25,
+    "manager_employee": 27,
+    "customer_support": 17,
+    "community": 8,
+    "cross_department": 3,
+    "random": 2
+  },
+  "network": {
+    "internal": "192.0.2.0/24",
+    "external": "198.51.100.0/24"
+  },
+  "org": "Service Desk",
+  "hour_weights": {
+    "8": 0.15,
+    "9": 0.65,
+    "10": 1.35,
+    "11": 1.2,
+    "12": 0.75,
+    "13": 0.95,
+    "14": 1.22,
+    "15": 1.12,
+    "16": 0.93,
+    "17": 0.82,
+    "18": 0.65,
+    "19": 0.4,
+    "20": 0.25,
+    "21": 0.12
+  },
+  "day_weights": [
+    1.15,
+    1,
+    0.99,
+    1,
+    0.95,
+    0.55,
+    0.4
+  ],
+  "early_media": {
+    "ringback_probability": 0.25,
+    "queue_announcement_probability": 0.8,
+    "max_duration_ms": 5000
+  },
+  "duration_model": {
+    "kind": "lognormal",
+    "median_seconds": 175,
+    "sigma": 0.65
+  },
+  "queue": {
+    "staffing": {
+      "8": 1,
+      "9": 1,
+      "10": 2,
+      "11": 2,
+      "12": 1,
+      "13": 1,
+      "14": 2,
+      "15": 2,
+      "16": 2,
+      "17": 1,
+      "18": 1,
+      "19": 1,
+      "20": 1,
+      "21": 1
+    },
+    "patience_median_seconds": 72,
+    "patience_sigma": 0.75,
+    "wrap_up_seconds": 25,
+    "service_target_seconds": 20,
+    "redial_probability": 0.5,
+    "redial_window_minutes": 90
+  }
+}

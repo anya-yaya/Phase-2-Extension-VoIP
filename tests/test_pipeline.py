@@ -8,6 +8,8 @@ import sys
 import tempfile
 import unittest
 from copy import deepcopy
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 from datetime import datetime, timedelta, timezone
 from itertools import combinations
 from pathlib import Path
@@ -22,6 +24,10 @@ from voip.scheduler import LineCalendar, SupportQueue, generate
 from voip.domain import V2_TABLES, RandomStreams, iso_utc
 from voip.population import build_users
 from voip.trace import TraceWriter
+from voip import cli
+from voip.scheduler import primary_calendar, schedule_conferences
+from voip.trace import write_conference_trace
+from voip.validation import conference_checks, queue_ledger
 
 
 # SHA-256 of the frozen writer's sorted filename-to-checksum map (Windows, POSIX).
@@ -86,6 +92,154 @@ def conference_fixture():
 
 
 class PipelineTests(unittest.TestCase):
+    def conference_cli_inputs(self, folder):
+        cfg = load_json(ROOT / "config/extension/enterprise.json")
+        cfg.pop("avg_daily_outgoing")
+        cfg.pop("duration_model", None)
+        cfg.update(sessions=2, categories={"business": 1}, outcomes={"answered": 1}, active_fraction=1)
+        cfg["conference"] = dict(enabled=True, min_attendance_ms=200,
+            enterprise=dict(selection_probability=1, human_count_range=[3, 3], late_join_probability=1,
+                            late_join_delay_ms_range=[500, 500], early_leave_probability=1,
+                            leave_before_end_ms_range=[500, 500], rejoin_probability=1, rejoin_gap_ms_range=[500, 500]),
+            speech=dict(talk_ms_range=[120, 180], silence_ms_range=[5, 10]),
+            media=dict(network_profiles={"wan": {"delay_ms": 30, "jitter_ms": 3, "burst_start_probability": .1}},
+                       network_profile_by_role={"employee": {"downlink": "wan"}},
+                       codec_weights_by_role={"employee": {"PCMU": 1}}))
+        model = load_json(MODEL_PATH)
+        model["categories"]["business"]["seconds"] = [6, 6]
+        profile, model_path, out = folder / "p.json", folder / "m.json", folder / "published"
+        profile.write_text(json.dumps(cfg))
+        model_path.write_text(json.dumps(model))
+        return ["generate.py", "--config", str(profile), "--model", str(model_path), "--output", str(out),
+                "--media-trace"], out
+
+    def test_forced_conference_rejoin_mix_minus_self_and_six_legs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cmd, out = self.conference_cli_inputs(Path(tmp))
+            subprocess.run([sys.executable, "-B", *cmd], cwd=ROOT, check=True, capture_output=True)
+            sessions = load_json(out / "sessions_v2.json")
+            people = load_json(out / "participants.json")
+            streams = load_json(out / "media_streams.json")
+            events = [json.loads(line) for line in (out / "media_trace.jsonl").read_text().splitlines()]
+            for s in sessions:
+                self.assertEqual((s["human_participant_count"], s["peak_concurrent_humans"]), (3, 3))
+                humans = [p for p in people if p["session_id"] == s["session_id"] and p["user_id"]]
+                self.assertEqual(len({p["user_id"] for p in humans}), 3)
+                visitor = next(p for p in humans if len(p["attendance_intervals"]) == 2)
+                first, second = visitor["attendance_intervals"]
+                self.assertLess(s["answer_time"], first["joined_at"])
+                self.assertEqual(s["mcu_start_time"], first["joined_at"])
+                self.assertLess(first["left_at"], second["joined_at"])
+                self.assertLess(second["left_at"], s["end_time"])
+                legs = {r["stream_id"]: r for r in streams if r["session_id"] == s["session_id"]}
+                self.assertEqual(len(legs), len({r["ssrc"] for r in legs.values()}))
+                self.assertEqual([sum(r["start_time"] <= t < r["end_time"] for r in legs.values())
+                                  for t in (s["answer_time"], first["joined_at"], first["left_at"],
+                                            second["joined_at"], second["left_at"])], [2, 6, 4, 6, 4])
+                down = [e for e in events if e["session_id"] == s["session_id"] and e["kind"] == "rtp"
+                        and legs[e["stream_id"]]["path_kind"] == "mcu_downlink"]
+                self.assertTrue(any(len(e["talker_participant_ids"]) == 2 for e in down))
+                self.assertTrue(all(legs[e["stream_id"]]["receiver_participant_id"] not in e["talker_participant_ids"]
+                                    for e in down))
+                for r in legs.values():
+                    self.assertEqual(r["sent_packet_count"], r["received_packet_count"] + r["network_lost_packet_count"])
+            metrics = load_json(out / "validation.json")["configured_vs_observed"]
+            self.assertIn("conference.qos.mcu_downlink.wan.receiver_jitter", metrics)
+            self.assertGreater(metrics["conference.qos.mcu_downlink.wan.packet_loss"]["observed"], 0)
+            manifest = load_json(out / "manifest.json")
+            for name, checksum in manifest["files"].items():
+                self.assertEqual(digest(out / name), checksum)
+                self.assertEqual(digest(out / "runs" / manifest["run_id"] / name), checksum)
+
+    def test_corrupt_conference_trace_or_stream_blocks_publication(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cmd, out = self.conference_cli_inputs(Path(tmp))
+            with patch.object(sys, "argv", cmd), redirect_stdout(StringIO()):
+                cli.main()
+            before = (out / "manifest.json").read_bytes()
+            for fault, message in (("absence", "packet timing"), ("timestamp", "timestamp"),
+                                   ("codec", "codec"), ("loss", "packet count mismatch")):
+                def damaged(stage, run_id, cfg, model, settings, tables):
+                    write_conference_trace(stage, run_id, cfg, model, settings, tables)
+                    visitor = next(p for p in tables["participants"] if len(p["attendance_intervals"]) == 2)
+                    leg = next(r for r in tables["media_streams"] if r["sender_participant_id"] == visitor["participant_id"]
+                               and r["sender_interval_index"] == 0)
+                    if fault == "codec":
+                        leg["codec"] = "unknown"
+                    elif fault == "loss":
+                        leg["network_lost_packet_count"] += 1
+                    else:
+                        path = stage / "media_trace.jsonl"
+                        events = [json.loads(line) for line in path.read_text().splitlines()]
+                        packets = [e for e in events if e["stream_id"] == leg["stream_id"] and e["kind"] == "rtp"]
+                        if fault == "timestamp":
+                            packets[1]["timestamp"] = packets[0]["timestamp"]
+                        else:
+                            packets[-1]["send_ms"] = round(datetime.fromisoformat(leg["end_time"]).timestamp()*1000)
+                        path.write_text("".join(json.dumps(e) + "\n" for e in events))
+                errors = StringIO()
+                with self.subTest(fault=fault), patch.object(sys, "argv", cmd), redirect_stderr(errors), \
+                        patch.object(cli, "write_conference_trace", damaged), self.assertRaises(SystemExit):
+                    cli.main()
+                self.assertIn(message, errors.getvalue())
+                self.assertEqual((out / "manifest.json").read_bytes(), before)
+                self.assertEqual(len(list((out / "runs").iterdir())), 1)
+
+    def test_support_conference_queue_parity_same_seed(self):
+        cfg = load_json(ROOT / "config/extension/customer-support.json")
+        model = load_json(MODEL_PATH)
+        def primary(profile):
+            rng = RandomStreams.from_seed(profile["seed"])
+            users = build_users(profile, model, verify_config(profile, model), rng.roster)
+            offered = []
+            rows, context = generate(profile, model, users, rng.routing, None, rng, offered_starts=offered)
+            return users, offered, rows, context
+        base = primary(cfg)
+        cfg["conference"] = {"enabled": True}
+        users, offered, rows, context = primary(cfg)
+        original = queue_ledger(base[2], base[3], base[1])
+        settings = conference_settings(cfg, model)
+        tables = schedule_conferences(cfg, model, settings, users, rows, context)
+        self.assertEqual((users, offered, rows, context), base)
+        checks = conference_checks(cfg, model, settings, users, rows, context, offered, original, tables)
+        self.assertEqual(checks["conference.queue_parity"]["status"], "pass")
+        self.assertTrue(any(s["session_kind"] == "support_barge_in" for s in tables["sessions_v2"]))
+        self.assertEqual({d["session_id"] for d in tables["conference_decisions"]},
+                         {c["session_id"] for c in context if c["queue_status"] == "served"})
+        self.assertEqual(schedule_conferences(cfg, model, settings, users, rows, context), tables)
+        context[0]["queue_wait_ms"] = -1
+        with self.assertRaisesRegex(ValueError, "queue_parity"):
+            conference_checks(cfg, model, settings, users, rows, context, offered, original, tables)
+
+    def test_support_supervisor_fallback_busy_short_and_abandoned(self):
+        cfg = load_json(ROOT / "config/extension/customer-support.json")
+        cfg["conference"] = dict(enabled=True, support=dict(selection_probability=1, join_after_answer_ms_range=[500,500]))
+        model = load_json(MODEL_PATH)
+        settings = conference_settings(cfg, model)
+        users = {uid: dict(user_id=uid, role=role, reports_to_user_id=parent, active_days="both",
+                           active_in_observation=True, active_hours_local=[0,24], user_type="internal")
+                 for uid, role, parent in (("a","customer",None), ("b","support_agent","c"), ("c","team_lead","d"),
+                                           ("d","support_manager",None), ("e","employee",None))}
+        _, rows, details, _ = conference_fixture()
+        details[0].update(category="support", queue_status="served", queue_wait_ms=0)
+        reserve = dict(rows[0], session_id="other", caller_id="c", callee_id="e")
+        ordinary = dict(details[0], session_id="other", category="business", queue_status=None)
+        def run(rows, details):
+            return schedule_conferences(cfg, model, settings, users, rows, details)["conference_decisions"]
+        decision, = run(rows+[reserve], details+[ordinary])
+        self.assertEqual([(c["user_id"], c["status"]) for c in decision["candidates"]],
+                         [("c", "line_busy"), ("d", "admitted")])
+        decision, = run(rows+[reserve | {"callee_id":"d"}], details+[ordinary])
+        self.assertEqual(decision["decision"], "no_available_candidate")
+        self.assertEqual(run([rows[0] | {"media_duration_ms":500}], details)[0]["decision"], "insufficient_time")
+        self.assertEqual(run([rows[0] | {"call_outcome":"canceled","media_duration_ms":0,"packet_count":0}],
+                             [details[0] | {"queue_status":"abandoned"}]), [])
+        start, end = [datetime.fromisoformat(rows[0][k]) for k in ("start_time","end_time")]
+        calendar = primary_calendar(cfg, rows, [details[0] | {"queue_wait_ms":500}])
+        self.assertFalse(calendar.fits("a", start, start+timedelta(milliseconds=500)))
+        self.assertTrue(calendar.fits("b", start, start+timedelta(milliseconds=500)))
+        self.assertFalse(calendar.fits("b", end, end+timedelta(seconds=1)))
+
     def test_conference_defaults_and_preflight(self):
         model = load_json(MODEL_PATH)
         cfg = load_json(ROOT / "config/extension/customer-support.json")

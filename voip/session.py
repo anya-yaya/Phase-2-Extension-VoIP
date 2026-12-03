@@ -1,7 +1,9 @@
-from datetime import timedelta
+from collections import defaultdict, Counter
+from datetime import datetime, timedelta
 import math
 from .domain import SessionRecord, iso_utc
 from .config import choose, combine, duration_quantile, media_options
+from .population import conference_rng
 
 
 def duration_seconds(cfg, category, rng):
@@ -89,3 +91,99 @@ def record(uid, caller, callee, stamp, category, pattern, cfg, model, rng, audit
         packet_count=connected_packets + early_packets, wav_file_ref=wav,
     ).export()
     return session, early_ms, early_packets
+
+
+def time_ms(value):
+    return round(datetime.fromisoformat(value).timestamp() * 1000)
+
+
+def speech_spurts(intervals, speech, rng):
+    result = []
+    for interval in intervals:
+        start = datetime.fromisoformat(interval["joined_at"])
+        end = datetime.fromisoformat(interval["left_at"])
+        cursor = start + timedelta(milliseconds=rng.randint(0, speech["silence_ms_range"][1]))
+        while cursor < end:
+            stop = min(end, cursor + timedelta(milliseconds=rng.randint(*speech["talk_ms_range"])))
+            result.append(dict(interval_index=interval["interval_index"], start_time=iso_utc(cursor),
+                               end_time=iso_utc(stop)))
+            cursor = stop + timedelta(milliseconds=rng.randint(*speech["silence_ms_range"]))
+    return result
+
+
+def conference_media(cfg, model, settings, users, sessions, details, tables):
+    roster, original = defaultdict(list), defaultdict(list)
+    for p in tables["participants"]:
+        roster[p["session_id"]].append(p)
+    for stream in tables["media_streams"]:
+        original[stream["session_id"]].append(stream)
+    result = []
+    media = settings["media"]
+    for s, row in zip(tables["sessions_v2"], sessions, strict=True):
+        sid = s["session_id"]
+        people = roster[sid]
+        mcu = s["mcu_start_time"]
+        legs = []
+        clocks = Counter()
+        for p in people:
+            p["talk_spurts"] = speech_spurts(p["attendance_intervals"], settings["speech"],
+                conference_rng(cfg["seed"], sid, p["user_id"], "speech"))
+            for i in p["attendance_intervals"]:
+                clocks[i["joined_at"]] += 1
+                clocks[i["left_at"]] -= 1
+        occupied = peak = 0
+        for t in sorted(clocks):
+            occupied += clocks[t]
+            peak = max(peak, occupied)
+        s["peak_concurrent_humans"] = peak
+        for leg in original[sid]:
+            if mcu and leg["phase"] == "connected":
+                if leg["start_time"] == mcu:
+                    continue
+                leg["end_time"] = mcu
+            legs.append(leg)
+        if mcu:
+            support = s["session_kind"] == "support_barge_in"
+            people[0]["session_role"], people[1]["session_role"] = ("customer", "agent") if support else ("host", "invitee")
+            bridge = f"{sid}/MCU"
+            tables["participants"].append(dict(participant_id=bridge, session_id=sid, user_id=None,
+                endpoint_kind="MCU_BRIDGE", session_role="bridge", can_send=True, can_receive=True,
+                attendance_intervals=[dict(interval_index=0, joined_at=mcu, left_at=s["end_time"])], talk_spurts=[]))
+            rule = model["categories"][details[sid]["category"]]
+            options = media_options(cfg, model, rule, row["signaling_protocol"])[row["media_protocol"]]
+            for p in people:
+                uid, pid = p["user_id"], p["participant_id"]
+                role = users[uid]["role"]
+                weights = media["codec_weights_by_role"].get(role)
+                codecs = ({c: w * weights.get(c, 0) for c, w in options.items()} if weights else options)
+                paths = media["network_profile_by_role"].get(role, {})
+                for i in p["attendance_intervals"]:
+                    start = max(mcu, i["joined_at"])
+                    for direction in ("uplink", "downlink"):
+                        up = direction == "uplink"
+                        index = i["interval_index"]
+                        stream_id = f"{pid}/{index}/{direction}"
+                        codec = choose(conference_rng(cfg["seed"], sid, uid, f"codec/{index}/{direction}"), codecs)
+                        fmt = model["rtp_formats"][codec]
+                        legs.append(dict(stream_id=stream_id, session_id=sid, sender_participant_id=pid if up else bridge,
+                            receiver_participant_id=bridge if up else pid, sender_interval_index=index if up else 0,
+                            receiver_interval_index=0 if up else index, phase="connected", path_kind="mcu_" + direction,
+                            start_time=start, end_time=i["left_at"], codec=codec, media_protocol=row["media_protocol"],
+                            network_profile_id=paths.get(direction, "default"), ptime_ms=model["codec_packet_ms"][codec],
+                            clock_hz=fmt["clock_hz"], payload_type=fmt["payload_type"], received_packet_count=None,
+                            network_lost_packet_count=None, late_discard_count=None, reordered_packet_count=None,
+                            receiver_jitter_ticks=None, receiver_jitter_ms=None, estimated_mos=None, mos_model_id=None))
+        used_ssrcs = set()
+        human_ids = {p["participant_id"]: p["user_id"] for p in people}
+        for leg in legs:
+            uid = human_ids.get(leg["sender_participant_id"]) or human_ids[leg["receiver_participant_id"]]
+            rng = conference_rng(cfg["seed"], sid, uid, "ssrc/" + leg["stream_id"])
+            ssrc = rng.getrandbits(32)
+            while ssrc in used_ssrcs:
+                ssrc = rng.getrandbits(32)
+            used_ssrcs.add(ssrc)
+            leg["ssrc"] = ssrc
+            leg["sent_packet_count"] = (time_ms(leg["end_time"]) - time_ms(leg["start_time"])) // leg["ptime_ms"]
+        s["sent_packet_count"] = sum(r["sent_packet_count"] for r in legs)
+        result.extend(legs)
+    tables["media_streams"] = result

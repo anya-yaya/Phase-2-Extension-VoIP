@@ -1,13 +1,14 @@
 from collections import Counter, defaultdict
 from pathlib import Path
 from .publication import publish, repair_exports
-from .trace import TraceWriter
+from .trace import TraceWriter, write_conference_trace
 import argparse
 from .domain import RandomStreams
-from .config import MODEL_PATH, ROOT, RunInputs
+from .config import MODEL_PATH, ROOT, RunInputs, conference_settings
 from .population import build_users
-from .scheduler import generate
-from .validation import enforce_criteria, report, trace_checks, validate
+from .scheduler import generate, schedule_conferences
+from .validation import (conference_checks, conference_trace_checks, enforce_criteria, queue_ledger,
+                         report, trace_checks, validate)
 
 
 def main():
@@ -33,8 +34,6 @@ def main():
         parser.error(f"profile {args.config}, model {args.model}: {error}")
     cfg, model = inputs.scenario, inputs.model
     conference_enabled = cfg.get("conference", {}).get("enabled", False)
-    if conference_enabled and args.media_trace:
-        parser.error("--media-trace currently requires a phase1-18/v1 profile")
     streams = RandomStreams.from_seed(cfg["seed"])
     audit = {key: defaultdict(Counter) for key in ("expected", "variance", "observed")}
     users = build_users(cfg, model, inputs.networks, streams.roster, audit)
@@ -56,10 +55,26 @@ def main():
             enforce_criteria(qos)
             metrics.update(qos)
 
+        writer = write_validated_trace if args.media_trace else None
+        tables = None
+        if conference_enabled:
+            settings = conference_settings(cfg, model)
+            primary = queue_ledger(sessions, context, offered_starts)
+            tables = schedule_conferences(cfg, model, settings, users, sessions, context)
+
+            def finalize_conference(stage, run_id):
+                if args.media_trace:
+                    write_conference_trace(stage, run_id, cfg, model, settings, tables)
+                metrics.update(conference_checks(cfg, model, settings, users, sessions, context,
+                                                 offered_starts, primary, tables, traced=args.media_trace))
+                if args.media_trace:
+                    metrics.update(conference_trace_checks(stage / "media_trace.jsonl", cfg, settings, tables, run_id))
+            writer = finalize_conference
         publish(args.output, cfg, model, list(users.values()), sessions, context, diagnostics,
-                write_validated_trace if args.media_trace else None)
+                writer, conference_tables=tables)
     except (OSError, ValueError) as error:
         parser.error(f"{args.output}: {error}")
     print(f"{cfg['org']}: validated {len(users)} users and {len(sessions)} sessions")
     if conference_enabled:
-        print("Published phase2-conference/v2 with two-party sessions and zero conference decisions.")
+        count = sum(s["conference_id"] is not None for s in tables["sessions_v2"])
+        print(f"Published phase2-conference/v2 with {count} admitted conferences.")

@@ -1,3 +1,4 @@
+import random
 from .config import EXTENSION_ROLES, RELATIONSHIPS, TEAMS, choose
 
 
@@ -122,3 +123,38 @@ def relationship_pools(caller, candidates):
             if match:
                 pools[name].append(callee)
     return pools
+
+
+def conference_rng(seed, session_id, user_id, purpose):
+    return random.Random(f"conference/v2|{seed}|{session_id}|{user_id}|{purpose}")
+
+
+def enterprise_invitees(users, session, weights, seed):
+    """Weighted sampling without replacement, independent of roster iteration order."""
+    primary = [users[session[k]] for k in ("caller_id", "callee_id")]
+    ranked = []
+    for uid, user in users.items():
+        if uid in (session["caller_id"], session["callee_id"]) or user["user_type"] != "internal":
+            continue
+        group = "other_internal"
+        if any(user.get("reports_to_user_id") == p["user_id"] or p.get("reports_to_user_id") == uid for p in primary):
+            group = "reporting_line"
+        elif any(user["department"] == p["department"] for p in primary):
+            group = "same_department"
+        weight = weights.get(group, 0)
+        if weight:
+            rng = conference_rng(seed, session["session_id"], uid, "invite_order")
+            ranked.append((rng.expovariate(weight), uid))
+    return [uid for _, uid in sorted(ranked)]
+
+
+def supervisor_candidates(users, agent_id, roles):
+    result = []
+    parent = users[agent_id].get("reports_to_user_id")
+    for role in ("team_lead", "support_manager"):
+        if parent not in users or users[parent]["role"] != role:
+            break
+        if role in roles:
+            result.append(parent)
+        parent = users[parent].get("reports_to_user_id")
+    return result

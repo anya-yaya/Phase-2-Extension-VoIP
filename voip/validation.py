@@ -7,14 +7,15 @@ import math
 import json
 import random
 from itertools import accumulate, groupby
-from .domain import FIELDS, iso_utc
+from .domain import FIELDS, iso_utc, validate_sidecars
 from .config import (
     GRAPH_REVIEW_GROUPS, GRAPH_REVIEW_METRICS, RETRY_OUTCOMES, clock_zone,
-    category_hours, combine, configured_hours, duration_quantile, outgoing_limit, session_target,
+    category_hours, combine, configured_hours, duration_quantile, media_options, outgoing_limit, session_target,
 )
-from .population import reporting_relation
-from .scheduler import LineCalendar, SupportQueue
-from .trace import DEFAULT_NETWORK
+from .population import conference_rng, enterprise_invitees, reporting_relation, supervisor_candidates
+from .scheduler import LineCalendar, SupportQueue, primary_calendar, on_shift
+from .session import time_ms
+from .trace import DEFAULT_NETWORK, SpeechSources
 
 
 def validate(cfg, model, users, sessions, context, *, offered_starts=None, configured_metrics=None):
@@ -693,3 +694,442 @@ def report(cfg, users, sessions, context, audit):
             "median_wait_ms": median(waits) if waits else None,
         }
     return diagnostics
+
+
+def queue_ledger(sessions, context, offered):
+    """Retain offered arrivals and primary identities, retries, waits, answers and releases before overlay."""
+    return tuple(offered), tuple((r.copy(), c.copy()) for r, c in zip(sessions, context, strict=True))
+
+
+def overlap_ms(people, speech=None, seed=None):
+    """For a reference, draw an independent renewal process from the configured ranges."""
+    changes = Counter()
+    for p in people:
+        if speech is None:
+            for t in p["talk_spurts"]:
+                changes[time_ms(t["start_time"])] += 1
+                changes[time_ms(t["end_time"])] -= 1
+            continue
+        rng = conference_rng(seed, p["session_id"], p["user_id"], "validation/speech")
+        for span in p["attendance_intervals"]:
+            stop = time_ms(span["left_at"])
+            start = time_ms(span["joined_at"]) + rng.randint(0, speech["silence_ms_range"][1])
+            while start < stop:
+                finish = min(stop, start + rng.randint(*speech["talk_ms_range"]))
+                changes[start] += 1
+                changes[finish] -= 1
+                start = finish + rng.randint(*speech["silence_ms_range"])
+    previous = occupied = total = 0
+    for stamp, change in sorted(changes.items()):
+        if occupied >= 2:
+            total += stamp - previous
+        previous, occupied = stamp, occupied + change
+    return total
+
+
+def validate_session_media(cfg, model, settings, users, row, detail, session, people, streams, calendar):
+    sid = row["session_id"]
+    support = session["session_kind"] == "support_barge_in"
+    mcu = session["mcu_start_time"]
+    early = detail.get("early_media_duration_ms", 0)
+    connected = row["media_duration_ms"] - early
+    end = time_ms(row["end_time"])
+    answer = end - connected
+    if (session["early_media_duration_ms"] != early or session["connected_duration_ms"] != connected
+            or (time_ms(session["answer_time"]) if session["answer_time"] else end) != answer):
+        raise ValueError(f"Incorrect answer or connected duration for {sid}")
+    humans = [p for p in people if p["endpoint_kind"] == "human"]
+    by_user = {p["user_id"]: p for p in humans}
+    caller, callee = (by_user[row[k]] for k in ("caller_id", "callee_id"))
+    extra = [p for p in humans if p not in (caller, callee)]
+    occupied = Counter()
+    expected = Counter()
+    def segment(path, src, dst, start, stop, phase="connected"):
+        if start < stop:
+            expected[path, src, dst, start, stop, phase] += 1
+
+    a, b = caller["participant_id"], callee["participant_id"]
+    if early:
+        start = time_ms(row["start_time"]) if detail.get("queue_status") else answer - row["ring_duration_ms"]
+        segment("direct", b, a, start, start + early, "early")
+    switch = time_ms(mcu) if mcu else end
+    segment("direct", a, b, answer, switch)
+    segment("direct", b, a, answer, switch)
+    if (bool(extra) != bool(mcu) or any(not p["attendance_intervals"] for p in extra)
+            or (extra and min(p["attendance_intervals"][0]["joined_at"] for p in extra) != mcu)):
+        raise ValueError(f"Invalid MCU transition for {sid}")
+    allowed = settings["support"]["supervisor_roles"]
+    if support and (detail.get("queue_status") != "served" or len(extra) != 1 or switch <= answer
+                    or extra[0]["user_id"] not in supervisor_candidates(users, callee["user_id"], allowed)):
+        raise ValueError(f"Invalid supervisor escalation for {sid}")
+    bridge = next((p["participant_id"] for p in people if p["endpoint_kind"] == "MCU_BRIDGE"), None)
+    if any(not (p["can_send"] and p["can_receive"]) for p in people if p["endpoint_kind"] == "MCU_BRIDGE"):
+        raise ValueError(f"Invalid MCU bridge permissions for {sid}")
+    primary_roles = ("caller", "callee") if not mcu else (("customer", "agent") if support else ("host", "invitee"))
+    if (caller["session_role"], callee["session_role"]) != primary_roles:
+        raise ValueError(f"Invalid primary roles for {sid}")
+    for p in humans:
+        uid, pid = p["user_id"], p["participant_id"]
+        intervals = p["attendance_intervals"]
+        if not p["can_send"] or not p["can_receive"]:
+            raise ValueError(f"Invalid two-way permissions for {pid}")
+        if p in extra:
+            if (p["session_role"] != ("supervisor" if support else "invitee") or users[uid]["user_type"] != "internal"
+                    or not 1 <= len(intervals) <= (1 if support else 2)):
+                raise ValueError(f"Invalid additional attendee for {pid}")
+        elif intervals != ([dict(interval_index=0, joined_at=session["answer_time"], left_at=session["end_time"])]
+                           if connected else []):
+            raise ValueError(f"Primary attendance differs from schedule for {pid}")
+        for i, span in enumerate(intervals):
+            start, stop = time_ms(span["joined_at"]), time_ms(span["left_at"])
+            occupied[start] += 1
+            occupied[stop] -= 1
+            if p in extra:
+                left, right = datetime.fromisoformat(span["joined_at"]), datetime.fromisoformat(span["left_at"])
+                if (stop-start < settings["min_attendance_ms"] or (i and intervals[i-1]["left_at"] >= span["joined_at"])
+                        or not on_shift(users[uid], left, right, clock_zone(cfg["timezone"]))):
+                    raise ValueError(f"Invalid attendance or rejoin for {pid}")
+                calendar.reserve(uid, left, right)
+            if mcu:
+                segment("mcu_uplink", pid, bridge, max(start, switch), stop)
+                segment("mcu_downlink", bridge, pid, max(start, switch), stop)
+        speech = settings["speech"]
+        talk_lo, talk_hi = speech["talk_ms_range"]
+        quiet_lo, quiet_hi = speech["silence_ms_range"]
+        by_interval = defaultdict(list)
+        for spurt in p["talk_spurts"]:
+            by_interval[spurt["interval_index"]].append(spurt)
+        for i, span in enumerate(intervals):
+            previous, stop = time_ms(span["joined_at"]), time_ms(span["left_at"])
+            for number, spurt in enumerate(by_interval[i]):
+                left, right = time_ms(spurt["start_time"]), time_ms(spurt["end_time"])
+                if (not (quiet_lo if number else 0) <= left-previous <= quiet_hi
+                        or right-left > talk_hi or (right != stop and right-left < talk_lo)):
+                    raise ValueError(f"Talk or silence outside configured bounds for {pid}")
+                previous = right
+            if stop-previous > quiet_hi:
+                raise ValueError(f"Missing talk spurts for {pid}")
+    peak = max(accumulate(occupied[t] for t in sorted(occupied)), default=0)
+    if (session["peak_concurrent_humans"] != peak
+            or session["human_participant_count"] != sum(bool(p["attendance_intervals"]) for p in humans)):
+        raise ValueError(f"Invalid human attendance counts for {sid}")
+    observed = Counter()
+    participants = {p["participant_id"]: p for p in people}
+    networks = settings["media"]["network_profile_by_role"]
+    overrides = settings["media"]["codec_weights_by_role"]
+    seen_ssrc = set()
+    for r in streams:
+        path, src, dst = (r[k] for k in ("path_kind", "sender_participant_id", "receiver_participant_id"))
+        start, stop = time_ms(r["start_time"]), time_ms(r["end_time"])
+        observed[path, src, dst, start, stop, r["phase"]] += 1
+        codec = r["codec"]
+        fmt = model["rtp_formats"].get(codec)
+        if (not fmt or model["codec_packet_ms"][codec] != r["ptime_ms"] or fmt["clock_hz"] != r["clock_hz"]
+                or fmt["payload_type"] != r["payload_type"] or r["media_protocol"] != row["media_protocol"]
+                or r["ssrc"] in seen_ssrc or r["sent_packet_count"] != (stop-start)//r["ptime_ms"]):
+            raise ValueError(f"Invalid codec, SSRC or packet count for {r['stream_id']}")
+        seen_ssrc.add(r["ssrc"])
+        if r["estimated_mos"] is not None or r["mos_model_id"] is not None:
+            raise ValueError(f"No MOS model configured for {r['stream_id']}")
+        network = "default"
+        if path == "direct":
+            compatible = codec == row["codec"]
+        else:
+            direction = path.removeprefix("mcu_")
+            role = users[participants[src if direction == "uplink" else dst]["user_id"]]["role"]
+            network = networks.get(role, {}).get(direction, "default")
+            options = media_options(cfg, model, model["categories"][detail["category"]], row["signaling_protocol"])
+            compatible = codec in options.get(r["media_protocol"], {}) and (role not in overrides or overrides[role].get(codec, 0))
+        if not compatible or network != r["network_profile_id"]:
+            raise ValueError(f"Incompatible codec or network profile for {r['stream_id']}")
+        if (r["received_packet_count"] is not None
+                and r["received_packet_count"] + r["network_lost_packet_count"] != r["sent_packet_count"]):
+            raise ValueError(f"Delivery packet count mismatch for {r['stream_id']}")
+    if expected != observed or session["sent_packet_count"] != sum(r["sent_packet_count"] for r in streams):
+        raise ValueError(f"Media coverage or packet total differs from attendance for {sid}")
+
+
+def check_attendance_decision(cfg, settings, users, session, decision, calendar):
+    """Reconcile proposal timings and rejection reasons against the pre-admission calendar."""
+    support = "queue" in cfg
+    selected, requested = decision["selected"], decision["requested_humans"]
+    rules = settings["support" if support else "enterprise"]
+    plans = decision["candidates"]
+    if support:
+        order = supervisor_candidates(users, session["callee_id"], rules["supervisor_roles"])
+        bounds = (3, 3)
+    else:
+        order = enterprise_invitees(users, session, rules["invitee_weights"], cfg["seed"]) if selected else []
+        bounds = rules["human_count_range"]
+    if ((selected and (type(requested) is not int or not bounds[0] <= requested <= bounds[1]))
+            or (not selected and requested is not None)
+            or [p["user_id"] for p in plans] != order[:len(plans)]):
+        raise ValueError("Invalid conference request size or candidate order")
+    answer, end = time_ms(session["answer_time"]), time_ms(session["end_time"])
+    minimum = settings["min_attendance_ms"]
+    accepted = 0
+    finished = False
+    for p in plans:
+        if finished:
+            raise ValueError("Extra conference candidate after admission target")
+        delay, offset, gap = (p[k] for k in ("join_delay_ms", "leave_before_end_ms", "rejoin_gap_ms"))
+        if support:
+            timing = ((True, delay, rules["join_after_answer_ms_range"]), (False, offset, (0, 0)), (False, gap, (0, 0)))
+        else:
+            timing = ((p["late_join"], delay, rules["late_join_delay_ms_range"]),
+                      (p["early_leave"], offset, rules["leave_before_end_ms_range"]),
+                      (p["rejoin"], gap, rules["rejoin_gap_ms_range"]))
+        if any(not (low <= value <= high if drawn else value == 0) for drawn, value, (low, high) in timing):
+            raise ValueError("Invalid planned attendance timing")
+        first, last = answer + delay, end - offset
+        spans = [(datetime.fromisoformat(s["joined_at"]), datetime.fromisoformat(s["left_at"])) for s in p["intervals"]]
+        possible = last-first >= (2*minimum + gap if gap else minimum) and (not support or delay > 0)
+        if possible != bool(spans):
+            raise ValueError("Invalid attendance feasibility decision")
+        if not spans:
+            expected = "insufficient_time"
+        else:
+            if (time_ms(p["intervals"][0]["joined_at"]) != first or time_ms(p["intervals"][-1]["left_at"]) != last
+                    or len(spans) != 1 + bool(gap) or any(b-a < timedelta(milliseconds=minimum) for a,b in spans)
+                    or (gap and spans[1][0]-spans[0][1] != timedelta(milliseconds=gap))):
+                raise ValueError("Proposed attendance differs from candidate timings")
+            uid = p["user_id"]
+            if not all(on_shift(users[uid], a, b, clock_zone(cfg["timezone"])) for a,b in spans):
+                expected = "off_shift"
+            elif not all(calendar.fits(uid, a, b) for a,b in spans):
+                expected = "line_busy"
+            else:
+                expected = "admitted" if selected else "available"
+        if p["status"] != expected:
+            raise ValueError("Candidate rejection differs from primary/overlay line occupancy")
+        accepted += expected == "admitted"
+        finished = expected == "available" or (selected and accepted == requested-2)
+    if not finished and len(plans) != len(order):
+        raise ValueError("Incomplete conference candidate search")
+    reason = "not_selected"
+    if selected:
+        reason = "admitted" if accepted else "no_available_candidate"
+        if plans and all(p["status"] == "insufficient_time" for p in plans):
+            reason = "insufficient_time"
+    if decision["decision"] != reason:
+        raise ValueError("Incorrect conference decision outcome")
+
+
+def conference_checks(cfg, model, settings, users, sessions, context, offered, primary, tables, *, traced=False):
+    validate_sidecars(tables, sessions, list(users.values()), settings["media"]["network_profiles"], traced)
+    if primary != queue_ledger(sessions, context, offered):
+        raise ValueError("conference.queue_parity: primary schedule changed")
+    size = sum(bool(c.get("queue_status")) for c in context)
+    metrics = {"conference.queue_parity": criterion(1, 1, (1, 1), "exact match",
+               "primary schedule including offered arrivals", "queue offers", size, 0)}
+    calendar = primary_calendar(cfg, sessions, context)
+    people, streams = defaultdict(list), defaultdict(list)
+    for p in tables["participants"]:
+        people[p["session_id"]].append(p)
+    for r in tables["media_streams"]:
+        streams[r["session_id"]].append(r)
+    attempts = {r["session_id"]: (r, c) for r, c in zip(sessions, context, strict=True)}
+    decisions = {d["session_id"]: d for d in tables["conference_decisions"]}
+    support = "queue" in cfg
+    family = "support" if support else "enterprise"
+    rules = settings[family]
+    eligible = {sid for sid, (row, c) in attempts.items() if row["call_outcome"] == "answered" and
+                (c.get("queue_status") == "served" if support else c["category"] in rules["eligible_categories"])}
+    if eligible != decisions.keys():
+        raise ValueError("Incomplete eligible conference decisions")
+    observed_overlap, reference_overlap = [], []
+    for s in sorted(tables["sessions_v2"], key=lambda s: (s["answer_time"] or "", s["session_id"])):
+        sid = s["session_id"]
+        row, detail = attempts[sid]
+        d = decisions.get(sid)
+        if d:
+            check_attendance_decision(cfg, settings, users, s, d, calendar)
+            admitted = {p["user_id"]: p["intervals"] for p in d["candidates"] if p["status"] == "admitted"}
+            actual = {p["user_id"]: p["attendance_intervals"] for p in people[sid]
+                      if p["user_id"] not in (None, row["caller_id"], row["callee_id"])}
+            if admitted != actual or bool(actual) != (d["decision"] == "admitted") or (not d["selected"] and actual):
+                raise ValueError(f"Decision/attendance mismatch for {sid}")
+        validate_session_media(cfg, model, settings, users, row, detail, s, people[sid], streams[sid], calendar)
+        if s["mcu_start_time"]:
+            if not d or not d["selected"] or s["session_kind"] != ("support_barge_in" if support else "enterprise_meeting"):
+                raise ValueError(f"Ineligible conference for {sid}")
+            humans = [p for p in people[sid] if p["user_id"]]
+            observed_overlap.append(overlap_ms(humans) / s["connected_duration_ms"])
+            reference_overlap.append(overlap_ms(humans, settings["speech"], cfg["seed"]) / s["connected_duration_ms"])
+
+    def share(key, events, target, denominator):
+        n = len(events)
+        margin = 4 * math.sqrt(target * (1-target) / max(n, 1))
+        metrics["conference." + key] = criterion(fmean(events) if n else None, target,
+            (max(0, target-margin), min(1, target+margin)), "share", denominator, family, n, 30)
+    decisions = list(decisions.values())
+    selected = [d for d in decisions if d["selected"]]
+    probability = rules["selection_probability"]
+    share(family + ".selection", [d["selected"] for d in decisions], probability, "eligible answered attempts")
+    if support:
+        feasible = sum(any(c["status"] in ("available", "admitted") for c in d["candidates"]) for d in decisions)
+        share("support.realized_barge_in", [d["decision"] == "admitted" for d in decisions],
+              probability * feasible / max(1, len(decisions)), "all served offers, adjusted for supervisor availability")
+        delays = [time_ms(s["mcu_start_time"]) - time_ms(s["answer_time"]) for s in tables["sessions_v2"]
+                  if s["session_kind"] == "support_barge_in"]
+        low, high = rules["join_after_answer_ms_range"]
+        if any(not low <= delay <= high for delay in delays):
+            raise ValueError("Supervisor join delay outside configured range")
+        feasible_delays = [c["join_delay_ms"] for d in decisions for c in d["candidates"]
+                           if c["status"] in ("available", "admitted")]
+        expected = fmean(feasible_delays) if feasible_delays else None
+        margin = 4 * pstdev(feasible_delays)/math.sqrt(len(delays)) if delays else 0
+        metrics["conference.support.join_delay"] = criterion(fmean(delays) if delays else None, expected,
+            (max(low, expected-margin), min(high, expected+margin)) if feasible_delays else (low, high),
+            "ms", "admitted supervisors", "available post-answer opportunities", len(delays), 30)
+    else:
+        low, high = rules["human_count_range"]
+        width = max(1, (high-low+100)//100)
+        for first in range(low, high+1, width):
+            last = min(high, first+width-1)
+            label = str(first) if first == last else f"{first}-{last}"
+            share(f"enterprise.requested_size.{label}", [first <= d["requested_humans"] <= last for d in selected],
+                  (last-first+1)/(high-low+1), "selected attempts")
+        candidates = [c for d in selected for c in d["candidates"]]
+        by_sid = {s["session_id"]: s for s in tables["sessions_v2"]}
+        realized = defaultdict(list)
+        proposed = defaultdict(list)
+        for d in selected:
+            sid = d["session_id"]
+            attendees = {p["user_id"]: p for p in people[sid]}
+            for c in d["candidates"]:
+                if c["status"] != "admitted":
+                    continue
+                spans = attendees[c["user_id"]]["attendance_intervals"]
+                realized["late_join"].append(spans[0]["joined_at"] > by_sid[sid]["answer_time"])
+                realized["early_leave"].append(spans[-1]["left_at"] < by_sid[sid]["end_time"])
+                realized["rejoin"].append(len(spans) == 2)
+                proposed["late_join"].append(c["join_delay_ms"] > 0)
+                proposed["early_leave"].append(c["leave_before_end_ms"] > 0)
+                proposed["rejoin"].append(c["rejoin_gap_ms"] > 0)
+        for key in ("late_join", "early_leave", "rejoin"):
+            share("enterprise." + key, [c[key] for c in candidates], rules[key + "_probability"],
+                  "candidate timing proposals before capacity and duration filtering")
+            expected = fmean(proposed[key]) if proposed[key] else None
+            metrics["conference.enterprise.realized_" + key] = criterion(
+                fmean(realized[key]) if realized[key] else None, expected, (expected, expected),
+                "share", "admitted additional humans", "actual attendance against admitted proposals", len(realized[key]), 1)
+    n = len(observed_overlap)
+    ref = fmean(reference_overlap) if n else None
+    residuals = [a-b for a,b in zip(observed_overlap, reference_overlap)]
+    margin = 4 * stdev(residuals)/math.sqrt(n) if n > 1 else 1
+    metrics["conference.speech_overlap"] = criterion(fmean(observed_overlap) if n else None, ref,
+        (max(0, ref-margin), min(1, ref+margin)) if n else (0, 1), "share of connected time",
+        "mean per admitted session", "at least two simultaneous human talkers", n, 30)
+    enforce_criteria(metrics)
+    return metrics
+
+
+def conference_trace_checks(path, cfg, settings, tables, run_id):
+    """Read staged packets sequentially; retain only one receiver's arrivals at a time."""
+    pending = {r["stream_id"]: r for r in tables["media_streams"]}
+    speech = SpeechSources(tables["participants"])
+    strata = defaultdict(lambda: dict(sent=0, lost=0, expected=0., variance=0., jitter=[], reference=[]))
+    with path.open(encoding="utf-8") as file:
+        for stream_id, events in groupby(map(json.loads, file), lambda e: e.get("stream_id")):
+            leg = pending.pop(stream_id, None)
+            if leg is None:
+                raise ValueError(f"Unexpected or repeated trace stream {stream_id}")
+            hz, ptime = leg["clock_hz"], leg["ptime_ms"]
+            begin = time_ms(leg["start_time"])
+            network = settings["media"]["network_profiles"][leg["network_profile_id"]]
+            cohort = strata[leg["path_kind"], leg["network_profile_id"]]
+            rng = conference_rng(cfg["seed"], leg["session_id"], stream_id, "validation/jitter")
+            enter = network["burst_start_probability"]
+            persistence = 1 - enter - network["burst_end_probability"]
+            probability = covariance = 0.
+            arrivals, reference = [], []
+            seen = late = 0
+            first_seq = next_seq = next_ts = summary = None
+            for event in events:
+                if (event.get("schema_version") != 2 or event.get("session_id") != leg["session_id"]
+                        or event.get("run_id") != run_id or event.get("ssrc") != leg["ssrc"]
+                        or event.get("clock_hz") != hz or summary is not None):
+                    raise ValueError(f"Invalid v2 trace identity or ordering for {stream_id}")
+                if event["kind"] == "receiver_summary":
+                    summary = event
+                    continue
+                seq, ts = event.get("sequence"), event.get("timestamp")
+                if (type(ts) is not int or not 0 <= ts < 2**32 or (next_ts is not None and next_ts != ts)
+                        or type(seq) is not int or not 0 <= seq < 65536 or (next_seq is not None and next_seq != seq)):
+                    raise ValueError(f"Invalid RTP timestamp or sequence progression for {stream_id}")
+                next_seq, next_ts = (seq+1) % 65536, (ts+hz*ptime//1000) % 2**32
+                if first_seq is None:
+                    first_seq = seq
+                stamp = begin + seen * ptime
+                if (seen >= leg["sent_packet_count"] or event.get("kind") != "rtp" or event["send_ms"] != stamp
+                        or event.get("payload_type") != leg["payload_type"]
+                        or event.get("talker_participant_ids") != speech.at(leg, stamp)):
+                    raise ValueError(f"Invalid packet timing, payload or mix for {stream_id}")
+                arrival = event["arrival_ms"]
+                if (event["lost"] is not (arrival is None) or
+                        (arrival is not None and (type(arrival) is not int or arrival < stamp))):
+                    raise ValueError(f"Invalid packet delivery for {stream_id}")
+                is_late = arrival is not None and arrival - stamp > network["playout_delay_ms"]
+                if event["late_discard"] is not is_late:
+                    raise ValueError(f"Invalid late discard for {stream_id}")
+                late += is_late
+                if arrival is not None:
+                    arrivals.append((arrival, seen, arrival - stamp))
+                    amplitude = network["jitter_ms"]
+                    delay = max(0, round(network["delay_ms"] + rng.uniform(-amplitude, amplitude)))
+                    reference.append((stamp+delay, seen, delay))
+                probability = enter + persistence * probability
+                variance = probability * (1-probability)
+                covariance *= persistence
+                cohort["expected"] += probability
+                cohort["variance"] += variance + 2*covariance
+                covariance += variance
+                seen += 1
+            received = len(arrivals)
+            lost = seen - received
+            high = -1
+            reordered = 0
+            for _, index, _ in sorted(arrivals):
+                reordered += index < high
+                high = max(index, high)
+            ticks = receiver_jitter(arrivals, hz)
+            jitter = ticks * 1000 / hz if received else None
+            expected = dict(sent=seen, received=received, network_lost=lost, late_discarded=late,
+                            reordered=reordered, rtcp_jitter_ticks=ticks)
+            span = high - min(index for _, index, _ in arrivals) + 1 if received else 0
+            missing = span - received
+            expected.update(rtcp_extended_highest_sequence=first_seq + high if received else None,
+                            rtcp_cumulative_lost=missing if received else None,
+                            rtcp_fraction_lost=min(255, missing*256//span) if received else None)
+            if (summary is None or any(summary.get(k) != v for k,v in expected.items())
+                    or seen != leg["sent_packet_count"] or received != leg["received_packet_count"]
+                    or lost != leg["network_lost_packet_count"] or late != leg["late_discard_count"]
+                    or reordered != leg["reordered_packet_count"] or ticks != leg["receiver_jitter_ticks"]
+                    or jitter != leg["receiver_jitter_ms"]):
+                raise ValueError(f"Receiver summary or packet count mismatch for {stream_id}")
+            cohort["sent"] += seen
+            cohort["lost"] += lost
+            if received:
+                cohort["jitter"].append(jitter)
+                cohort["reference"].append(receiver_jitter(reference, hz) * 1000 / hz)
+    if pending:
+        raise ValueError("Missing v2 trace streams")
+    metrics = {}
+    for (kind, profile), group in strata.items():
+        prefix = f"conference.qos.{kind}.{profile}"
+        sent, size = group["sent"], len(group["jitter"])
+        expected = group["expected"] / sent if sent else 0
+        margin = 4 * math.sqrt(max(0, group["variance"])) / max(1, sent)
+        metrics[prefix+".packet_loss"] = criterion(group["lost"]/sent if sent else None, expected,
+            (max(0, expected-margin), min(1, expected+margin)), "share", "transmitted packets", prefix,
+            sent, 1 if group["variance"] == 0 else 30)
+        reference = fmean(group["reference"]) if size else None
+        residuals = [v-r for v,r in zip(group["jitter"], group["reference"])]
+        margin = 4 * stdev(residuals)/math.sqrt(size) if size > 1 else 0
+        metrics[prefix+".receiver_jitter"] = criterion(fmean(group["jitter"]) if size else None, reference,
+            (max(0, reference-margin), reference+margin) if size else (None, None),
+            "ms", "streams with received packets", prefix, size,
+            5 if settings["media"]["network_profiles"][profile]["jitter_ms"] else 1)
+    enforce_criteria(metrics)
+    return metrics
