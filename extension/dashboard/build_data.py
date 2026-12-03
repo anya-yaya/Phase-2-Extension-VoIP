@@ -2,7 +2,6 @@
 
 import argparse
 import sys
-import uuid
 import csv
 import json
 from datetime import datetime
@@ -13,7 +12,9 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(HERE.parents[1]))
 from voip.config import OUTCOMES, clock_zone
 from voip.domain import FIELDS, iso_utc
-from voip.publication import FLAT_EXPORTS, SCHEMA_VERSION, digest, published_identity, staging_directory
+from voip.publication import (
+    CONFERENCE_SCHEMA_VERSION, current_snapshot, digest, published_identity, read_conference_tables, staging_directory,
+)
 
 
 def table(path, required, forbidden=()):
@@ -86,35 +87,22 @@ def dashboard_rows(snapshot):
     return {"users": users, "sessions": sessions, "context": context}
 
 
-def bundle():
+def bundle(enterprise_root=None, support_root=None):
     data = []
-    for slug, name in (("enterprise", "Enterprise"), ("customer-support", "Customer Support")):
+    for slug, name, root in (("enterprise", "Enterprise", enterprise_root),
+                             ("customer-support", "Customer Support", support_root)):
         try:
-            data.append(load_scenario(slug, name))
+            data.append(load_scenario(slug, name, root))
         except (OSError, TypeError, ValueError, KeyError) as error:
             raise ValueError(f"Dashboard slot {slug!r}: {error}") from error
     return "window.VOIP_DATA = " + json.dumps(data, separators=(",", ":")) + ";\n"
 
 
-def load_scenario(slug, name):
-    root = HERE.parent / "sample" / slug
-    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
-    if not isinstance(manifest, dict) or manifest.get("schema_version") != SCHEMA_VERSION:
-        raise ValueError(f"manifest.json requires schema_version {SCHEMA_VERSION!r}")
-    files = manifest.get("files")
-    if not isinstance(files, dict):
-        raise ValueError("manifest.json requires a file checksum map")
-    if missing := FLAT_EXPORTS - files.keys():
-        raise ValueError(f"manifest.json missing file checksums: {', '.join(sorted(missing))}")
-    run_id = manifest.get("run_id")
-    if not isinstance(run_id, str):
-        raise ValueError("manifest.json requires a run_id")
-    snapshot = root / "runs" / uuid.UUID(hex=run_id).hex
-    if json.loads((snapshot / "manifest.json").read_text(encoding="utf-8")) != manifest:
-        raise ValueError("Inconsistent manifest.json in snapshot")
-    for filename, checksum in files.items():
-        if Path(filename).name != filename or filename in ("", ".", ".."):
-            raise ValueError(f"Invalid manifest filename {filename!r}")
+def load_scenario(slug, name, root=None):
+    root = root or HERE.parent / "sample" / slug
+    manifest, snapshot = current_snapshot(root)
+    run_id = manifest["run_id"]
+    for filename, checksum in manifest["files"].items():
         if digest(snapshot / filename) != checksum:
             raise ValueError(f"Checksum mismatch for {filename}")
     identity = published_identity(root, manifest)
@@ -125,16 +113,22 @@ def load_scenario(slug, name):
     clock_zone(timezone)
     if not isinstance(peak, list) or any(type(hour) is not int or not 0 <= hour <= 23 for hour in peak):
         raise ValueError("manifest.json has invalid peak_hours")
-    return {"id": slug, "name": name, "run_id": run_id, **dashboard_rows(snapshot),
+    rows = dashboard_rows(snapshot)
+    if manifest["schema_version"] == CONFERENCE_SCHEMA_VERSION:
+        tables = read_conference_tables(snapshot, manifest, rows["sessions"], rows["users"])
+        rows.update(tables, schema_version=CONFERENCE_SCHEMA_VERSION)
+    return {"id": slug, "name": name, "run_id": run_id, **rows,
             "peak": peak, "timezone": timezone}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--enterprise-root", type=Path)
+    parser.add_argument("--customer-support-root", type=Path)
     args = parser.parse_args()
     try:
-        content = bundle()
+        content = bundle(args.enterprise_root, args.customer_support_root)
     except ValueError as error:
         parser.error(str(error))
     target = HERE / "data.js"

@@ -1,4 +1,5 @@
 from collections import Counter
+from copy import deepcopy
 from dataclasses import dataclass
 from datetime import date, timedelta, timezone
 from pathlib import Path
@@ -371,6 +372,127 @@ def answered_duration_fits(cfg, model, name, rule, intervals, outcomes):
     return False
 
 
+CONFERENCE_DEFAULTS = {
+    "enabled": False, "topology": "audio_mcu", "min_attendance_ms": 1000,
+    "enterprise": {
+        "eligible_categories": ["business", "administrative"], "selection_probability": .15,
+        "human_count_range": [3, 6], "invitee_weights": {"reporting_line": 4, "same_department": 2, "other_internal": 1},
+        "late_join_probability": .30, "late_join_delay_ms_range": [5000, 30000],
+        "early_leave_probability": .20, "leave_before_end_ms_range": [5000, 30000],
+        "rejoin_probability": .10, "rejoin_gap_ms_range": [2000, 10000],
+    },
+    "support": {"selection_probability": .10, "join_after_answer_ms_range": [5000, 30000],
+                "supervisor_roles": ["team_lead", "support_manager"]},
+    "speech": {"talk_ms_range": [400, 2400], "silence_ms_range": [300, 1800]},
+    "media": {"codec_weights_by_role": {}, "network_profiles": {"default": {}}, "network_profile_by_role": {}},
+    "quality": {"mos_model_id": None},
+}
+
+
+def conference_settings(cfg, model):
+    """Build and validate a separate effective config. The original profile is hash input."""
+    from .trace import DEFAULT_NETWORK, MAX_TIMING_MS
+
+    supplied = cfg.get("conference", {})
+    require_fields(supplied, (), "conference")
+    settings = deepcopy(CONFERENCE_DEFAULTS)
+    for key, value in supplied.items():
+        if key not in settings:
+            raise ValueError(f"Unknown conference setting {key}")
+        if isinstance(settings[key], dict):
+            require_fields(value, (), f"conference.{key}")
+            if value.keys() - settings[key].keys():
+                raise ValueError(f"Unknown conference.{key} setting")
+            settings[key].update(deepcopy(value))
+        else:
+            settings[key] = value
+    if type(settings["enabled"]) is not bool or settings["topology"] != "audio_mcu":
+        raise ValueError("Invalid conference enabled flag or topology")
+    if not settings["enabled"] and supplied.keys() <= {"enabled", "topology"}:
+        return settings
+    if type(settings["min_attendance_ms"]) is not int or settings["min_attendance_ms"] < 1:
+        raise ValueError("Invalid conference.min_attendance_ms")
+    if settings["quality"]["mos_model_id"] is not None:
+        raise ValueError("No conference MOS model is implemented")
+    enterprise, support, media = (settings[k] for k in ("enterprise", "support", "media"))
+    for section in (enterprise, support, settings["speech"]):
+        for key, value in section.items():
+            if key.endswith("_probability") and (not finite_number(value) or not 0 <= value <= 1):
+                raise ValueError(f"Invalid conference {key}")
+            if key.endswith("_range"):
+                minimum = {"human_count_range": 3, "talk_ms_range": 1, "silence_ms_range": 1,
+                           "rejoin_gap_ms_range": 1}.get(key, 0)
+                if (not isinstance(value, list) or len(value) != 2 or any(type(x) is not int for x in value)
+                        or not minimum <= value[0] <= value[1]):
+                    raise ValueError(f"Invalid conference {key}")
+
+    def names(values, allowed, label):
+        if (not isinstance(values, list) or not values or any(type(v) is not str or v not in allowed for v in values)
+                or len(values) != len(set(values))):
+            raise ValueError(f"Invalid conference {label}")
+
+    def weights(values, allowed, label):
+        require_fields(values, (), label)
+        if (values.keys() - set(allowed) or any(not finite_number(v) or v < 0 for v in values.values())
+                or not any(values.values())):
+            raise ValueError(f"Invalid conference {label}")
+
+    names(enterprise["eligible_categories"], model["categories"], "eligible_categories")
+    supervisors = {"team_lead", "support_manager"}
+    if "queue" in cfg and settings["enabled"]:
+        supervisors &= {role for role, count in cfg["population"].items() if count > 0}
+    names(support["supervisor_roles"], supervisors, "supervisor_roles")
+    weights(enterprise["invitee_weights"], CONFERENCE_DEFAULTS["enterprise"]["invitee_weights"], "invitee_weights")
+    for key in media:
+        require_fields(media[key], (), f"conference.media.{key}")
+    profiles = {"default": {}} | media["network_profiles"]
+    base = cfg.get("trace_network", {})
+    require_fields(base, (), "trace_network")
+    for key, overrides in profiles.items():
+        require_fields(overrides, (), "network profile")
+        network = DEFAULT_NETWORK | base | overrides
+        if not isinstance(key, str) or not key.strip() or network.keys() != DEFAULT_NETWORK.keys():
+            raise ValueError(f"Invalid conference network profile {key}")
+        for field, value in network.items():
+            limit = 1 if field.endswith("probability") else MAX_TIMING_MS
+            if not finite_number(value) or not 0 <= value <= limit:
+                raise ValueError(f"Invalid {key}.{field}")
+        profiles[key] = network
+    media["network_profiles"] = profiles
+    if settings["enabled"]:
+        formats = model.get("rtp_formats", {})
+        for codec, weight in cfg["codecs"].items():
+            if not weight:
+                continue
+            fmt = formats.get(codec) if isinstance(formats, dict) else None
+            require_fields(fmt, ("clock_hz", "payload_type", "frame_ms"), f"rtp_formats.{codec}")
+            hz, payload, frame = fmt["clock_hz"], fmt["payload_type"], fmt["frame_ms"]
+            ptime = model["codec_packet_ms"][codec]
+            if (type(hz) is not int or not 0 < hz < 2**32 or type(payload) is not int
+                    or not 0 <= payload <= 127 or not finite_number(frame) or frame <= 0
+                    or ptime % frame or hz * ptime % 1000):
+                raise ValueError(f"Incompatible conference RTP format for {codec}")
+    for role, paths in media["network_profile_by_role"].items():
+        require_fields(paths, (), "network_profile_by_role")
+        if (role not in cfg["population"] or paths.keys() - {"uplink", "downlink"}
+                or any(type(v) is not str or v not in profiles for v in paths.values())):
+            raise ValueError(f"Invalid conference network_profile_by_role for {role}")
+    for role, codecs in media["codec_weights_by_role"].items():
+        weights(codecs, cfg["codecs"], "codec_weights_by_role")
+        if role not in cfg["population"]:
+            raise ValueError(f"Unknown conference codec role {role}")
+        for name, weight in cfg["categories"].items():
+            if not weight or name not in (["support"] if "queue" in cfg else enterprise["eligible_categories"]):
+                continue
+            rule = model["categories"][name]
+            for signal, enabled in combine(cfg["signaling"], rule["signaling"]).items():
+                if enabled:
+                    for transport, options in media_options(cfg, model, rule, signal).items():
+                        if not any(codecs.get(c, 0) for c in options):
+                            raise ValueError(f"No compatible conference codec for {role}/{name}/{signal}/{transport}")
+    return settings
+
+
 def verify_config(cfg, model):
     verify_profile_fields(cfg)
     verify_model_fields(cfg, model)
@@ -504,6 +626,8 @@ def verify_config(cfg, model):
             answer_feasibility.append(answered_duration_fits(cfg, model, name, category, intervals, outcomes))
     if answer_feasibility and not any(answer_feasibility):
         raise ValueError("No reachable answered duration fits the observation window")
+    if "conference" in cfg:
+        conference_settings(cfg, model)
     return networks
 
 
@@ -533,6 +657,7 @@ def combine(base, multipliers):
 
 
 class Scenario(TypedDict):
+    conference: NotRequired[dict]
     scenario_id: NotRequired[str]
     seed: int
     population: dict[str, int]

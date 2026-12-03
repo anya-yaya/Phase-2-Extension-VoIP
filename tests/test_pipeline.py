@@ -1,4 +1,5 @@
 import csv
+import hashlib
 import json
 import os
 import stat
@@ -6,22 +7,236 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from itertools import combinations
 from pathlib import Path
 from unittest.mock import patch
 
 from generate import FIELDS, MODEL_PATH, ROOT, load_json, verify_config
-from voip.publication import digest, publish, repair_exports
+from voip.config import conference_settings
+from voip.publication import CONFERENCE_SCHEMA_VERSION, SCHEMA_VERSION, digest, publish, repair_exports
 from voip.validation import arrival_checks, enforce_criteria, graph_metrics, trace_checks, validate
 from extension.dashboard import build_data
 from voip.scheduler import LineCalendar, SupportQueue, generate
-from voip.domain import RandomStreams, iso_utc
+from voip.domain import V2_TABLES, RandomStreams, iso_utc
 from voip.population import build_users
 from voip.trace import TraceWriter
 
 
+# SHA-256 of the frozen writer's sorted filename-to-checksum map (Windows, POSIX).
+V1_HASHES = {
+    (False, "enterprise"): ("6c546a10a55218a1bd88b592a2a0feab9f3feca1b7e76f41f26f4f833d68fd85",
+                            "c73fed04aeb1c9063ade5e7d84280e21bbb9abf00b45400f8e5393197b03edff"),
+    (False, "customer-support"): ("aacb44a044ecf631414cb63011802044382c00f39c4d40e7680550fc77bb8ad2",
+                                  "8b78e5d037e9bafb6372334cd713ed86798f0aa68b040eabe6c0d564b47b393f"),
+    (True, "enterprise"): ("4e67068b017aa50658b0f57e2124d5de1ac19e680fa966825935de5935faf122",
+                           "9cda6fde84e57ca723d0e9eef8a6446410667838ac5769888dd52c780efbdc12"),
+    (True, "customer-support"): ("f6847c3d46e8240ca22963b537ee5b1ce04bbf0424b74b0685c4af98bc109dce",
+                                 "77797f0c3c587e1f612406ab8a1e67560daf4d46b7d2f7a9102d814474182066"),
+}
+V1_PROFILE_HASHES = {
+    (False, "enterprise"): "2dadcc5a931c5644cbf4448e20941cec7b57540286933088890ee89b93194028",
+    (False, "customer-support"): "bc07828b189dbf71a8835b94864af5e22bd20e508fd4cc20eaf98cae2c722e23",
+    (True, "enterprise"): "b89260aac5c50a572159e396880bc36552731f0993574037ef30b6c0f868f46a",
+    (True, "customer-support"): "9567265b673d620ac102d5afe8440d044a44a2dba84d9c14a2fe38353e7b861c",
+}
+
+
+def conference_fixture():
+    # Independent wire-format example: the third attendee leaves for one second and rejoins.
+    start, answer, leave, rejoin, end = [f"2026-01-05T09:00:0{i}.000Z" for i in range(5)]
+    users = [dict(user_id=u, role="employee", user_type="internal", department="sales", community="A")
+             for u in ("a", "b", "c")]
+    attempt = dict(session_id="s1", caller_id="a", callee_id="b", caller_ip="192.0.2.1", callee_ip="192.0.2.2",
+                   start_time=start, end_time=end, duration_ms=4000, media_duration_ms=3000, ring_duration_ms=1000,
+                   signaling_protocol="SIP", signaling_available=True, media_protocol="RTP", codec="PCMU",
+                   call_outcome="answered", media_encryption_status="unencrypted", packet_count=300, wav_file_ref=None)
+    context = [dict(session_id="s1", category="business", reporting_relation="same_department", queue_status="")]
+    session = dict(session_id="s1", session_kind="enterprise_meeting", conference_id="conf1", caller_id="a",
+                   callee_id="b", start_time=start, end_time=end, duration_ms=4000, ring_duration_ms=1000,
+                   call_outcome="answered", signaling_protocol="SIP", signaling_available=True, answer_time=answer,
+                   connected_duration_ms=3000, early_media_duration_ms=0, mcu_start_time=answer,
+                   human_participant_count=3, peak_concurrent_humans=3, sent_packet_count=800)
+    people, streams = [], []
+    for uid, role in (("a", "host"), ("b", "invitee"), ("c", "invitee"), (None, "bridge")):
+        pid = uid or "mcu"
+        spans = [(answer, leave), (rejoin, end)] if uid == "c" else [(answer, end)]
+        attendance = [dict(interval_index=i, joined_at=l, left_at=r) for i, (l, r) in enumerate(spans)]
+        people.append(dict(participant_id=pid, session_id="s1", endpoint_kind="human" if uid else "MCU_BRIDGE",
+                           user_id=uid, session_role=role, can_send=True, can_receive=True,
+                           attendance_intervals=attendance, talk_spurts=[]))
+        if uid is None:
+            continue
+        for i, (left, right) in enumerate(spans):
+            for sender, receiver in ((pid, "mcu"), ("mcu", pid)):
+                uplink = sender == pid
+                streams.append(dict(stream_id=f"stream{len(streams)}", session_id="s1",
+                    sender_participant_id=sender, receiver_participant_id=receiver,
+                    sender_interval_index=i if uplink else 0, receiver_interval_index=0 if uplink else i,
+                    phase="connected", path_kind="mcu_uplink" if uplink else "mcu_downlink",
+                    start_time=left, end_time=right, codec="PCMU", media_protocol="RTP", network_profile_id="default",
+                    ptime_ms=20, clock_hz=8000, payload_type=0, ssrc=100 + len(streams),
+                    sent_packet_count=50 if uid == "c" else 150, received_packet_count=None,
+                    network_lost_packet_count=None, late_discard_count=None, reordered_packet_count=None,
+                    receiver_jitter_ticks=None, receiver_jitter_ms=None, estimated_mos=None, mos_model_id=None))
+    tables = dict(sessions_v2=[session], participants=people, media_streams=streams,
+                  conference_decisions=[dict(session_id="s1", conference_id="conf1", decision="admitted")])
+    return users, [attempt], context, tables
+
+
 class PipelineTests(unittest.TestCase):
+    def test_conference_defaults_and_preflight(self):
+        model = load_json(MODEL_PATH)
+        cfg = load_json(ROOT / "config/extension/customer-support.json")
+        original = deepcopy(cfg)
+        defaults = conference_settings(cfg, model)
+        self.assertEqual(cfg, original)
+        self.assertFalse(defaults["enabled"])
+        self.assertEqual(defaults["topology"], "audio_mcu")
+        self.assertEqual(defaults["enterprise"]["selection_probability"], .15)
+        self.assertEqual(defaults["enterprise"]["human_count_range"], [3, 6])
+        self.assertEqual(defaults["support"]["selection_probability"], .10)
+        self.assertEqual(defaults["support"]["supervisor_roles"], ["team_lead", "support_manager"])
+        valid = {"enabled": True, "media": {"network_profiles": {"wan": {"delay_ms": 45}},
+                 "network_profile_by_role": {"support_agent": {"downlink": "wan"}},
+                 "codec_weights_by_role": {"support_agent": {"PCMU": 2}}}}
+        cfg["conference"] = deepcopy(valid)
+        verify_config(cfg, model)
+        self.assertEqual(cfg["conference"], valid)
+        for overrides in (
+            {"enabled": 1}, {"topology": "mesh"}, {"enterprise": {"late_join_probability": 1.1}},
+            {"support": {"selection_probability": float("nan")}}, {"enterprise": {"human_count_range": [6, 3]}},
+            {"enterprise": {"rejoin_gap_ms_range": [1.5, 4]}}, {"support": {"supervisor_roles": ["customer"]}},
+            {"enterprise": {"invitee_weights": {"reporting_line": -1}}},
+            {"enterprise": {"invitee_weights": {"same_department": float("inf")}}},
+            {"media": {"network_profile_by_role": {"support_agent": {"downlink": "missing"}}}},
+            {"media": {"network_profiles": {"wan": {"burst_start_probability": 2}}}},
+            {"media": {"codec_weights_by_role": {"support_agent": {"PCMU": 0}}}},
+            {"media": {"codec_weights_by_role": {"support_agent": {"unknown": 1}}}},
+        ):
+            with self.subTest(overrides=overrides), self.assertRaises(ValueError):
+                verify_config(cfg | {"conference": {"enabled": True} | overrides}, model)
+        incompatible = deepcopy(model)
+        for media in incompatible["compatibility"].values():
+            for transport, codecs in media.items():
+                media[transport] = [c for c in codecs if c != "PCMU"]
+        with self.assertRaisesRegex(ValueError, "compatible conference codec"):
+            verify_config(cfg, incompatible)
+
+    def test_v2_publication_repair_and_mixed_dashboard_check(self):
+        users, sessions, context, tables = conference_fixture()
+        model = load_json(MODEL_PATH)
+        cfg = load_json(ROOT / "config/extension/enterprise.json")
+        v2 = cfg | {"conference": {"enabled": True}}
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            ent, support, dashboard = (base / k for k in ("enterprise", "customer-support", "dashboard"))
+            dashboard.mkdir()
+            manifest = publish(ent, v2, model, users, sessions, context, {}, conference_tables=tables)
+            self.assertEqual(manifest["schema_version"], CONFERENCE_SCHEMA_VERSION)
+            self.assertEqual(manifest["authoritative_sessions"], "sessions_v2.json")
+            self.assertEqual(manifest["attempt_projection_schema"], SCHEMA_VERSION)
+            self.assertEqual(manifest["topology_model"], "audio_mcu/v1")
+            snapshot = ent / "runs" / manifest["run_id"]
+            for name, checksum in manifest["files"].items():
+                self.assertEqual(digest(snapshot / name), checksum)
+                self.assertEqual(digest(ent / name), checksum)
+            for key in V2_TABLES:
+                self.assertEqual(load_json(ent / f"{key}.json"), tables[key])
+                (ent / f"{key}.json").unlink()
+            (ent / "media_trace.jsonl").write_text("obsolete")
+            self.assertEqual(repair_exports(ent), manifest["run_id"])
+            self.assertFalse((ent / "media_trace.jsonl").exists())
+            for name, checksum in manifest["files"].items():
+                self.assertEqual(digest(ent / name), checksum)
+            support_cfg = load_json(ROOT / "config/extension/customer-support.json")
+            old = publish(support, support_cfg, model, users, sessions, context, {})
+            disabled = publish(support, support_cfg | {"conference": {"enabled": False}},
+                               model, users, sessions, context, {})
+            self.assertEqual(old["files"], disabled["files"])
+            self.assertEqual(old["profile_sha256"], disabled["profile_sha256"])
+            self.assertEqual(set(old), set(disabled))
+            with patch.object(build_data, "HERE", dashboard):
+                args = ["build_data.py", "--enterprise-root", str(ent), "--customer-support-root", str(support)]
+                with patch.object(sys, "argv", args):
+                    build_data.main()
+                with patch.object(sys, "argv", args + ["--check"]):
+                    build_data.main()
+            result = build_data.load_scenario("enterprise", "Enterprise", ent)
+            self.assertEqual(result["participants"], tables["participants"])
+            for root, changes, current in ((ent, cfg, manifest), (support, support_cfg | {"conference": {"enabled": True}}, disabled)):
+                before = set((root / "runs").iterdir())
+                with self.assertRaisesRegex(ValueError, "belongs to schema"):
+                    publish(root, changes, model, users, sessions, context, {},
+                            conference_tables=tables if root == support else None)
+                self.assertEqual(load_json(root / "manifest.json"), current)
+                self.assertEqual(set((root / "runs").iterdir()), before)
+
+            # Recoverable interruption between snapshot rename and manifest replacement.
+            (ent / "manifest.json").unlink()
+            with self.assertRaisesRegex(ValueError, "belongs to schema"):
+                publish(ent, cfg, model, users, sessions, context, {})
+            (ent / "manifest.json").write_bytes((snapshot / "manifest.json").read_bytes())
+
+            path = snapshot / "media_streams.json"
+            bad = deepcopy(tables["media_streams"])
+            bad[0]["sender_participant_id"] = "unknown"
+            path.write_text(json.dumps(bad))
+            with self.assertRaisesRegex(ValueError, "Checksum mismatch"):
+                build_data.load_scenario("enterprise", "Enterprise", ent)
+            with self.assertRaisesRegex(ValueError, "Checksum mismatch"):
+                repair_exports(ent)
+            self.assertEqual(digest(ent / path.name), manifest["files"][path.name])
+            manifest["files"][path.name] = digest(path)
+            for root in (snapshot, ent):
+                (root / "manifest.json").write_text(json.dumps(manifest))
+            with self.assertRaisesRegex(ValueError, "Invalid media stream"):
+                build_data.load_scenario("enterprise", "Enterprise", ent)
+            with self.assertRaisesRegex(ValueError, "Invalid media stream"):
+                repair_exports(ent)
+            del manifest["files"]["participants.json"]
+            (ent / "manifest.json").write_text(json.dumps(manifest))
+            with self.assertRaisesRegex(ValueError, "file set"):
+                build_data.load_scenario("enterprise", "Enterprise", ent)
+
+    def test_v2_publication_rejects_invalid_references_and_intervals(self):
+        users, sessions, context, original = conference_fixture()
+        cfg = load_json(ROOT / "config/extension/enterprise.json") | {"conference": {"enabled": True}}
+        model = load_json(MODEL_PATH)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for table, key, value in (
+                ("sessions_v2", "session_id", "missing"), ("participants", "user_id", "unknown"),
+                ("participants", "session_id", "missing"), ("media_streams", "sender_interval_index", 9),
+                ("media_streams", "network_profile_id", "unknown"), ("media_streams", "received_packet_count", 0),
+                ("conference_decisions", "session_id", "missing"), ("conference_decisions", "conference_id", "missing"),
+                ("participants", "attendance_intervals", [dict(interval_index=0, joined_at=sessions[0]["end_time"],
+                                                               left_at=sessions[0]["end_time"])]),
+            ):
+                tables = deepcopy(original)
+                tables[table][0][key] = value
+                with self.subTest(table=table, key=key), self.assertRaises(ValueError):
+                    publish(root, cfg, model, users, sessions, context, {}, conference_tables=tables)
+                self.assertFalse((root / "manifest.json").exists())
+
+    def test_conference_cli_zero_conferences(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg = load_json(ROOT / "config/extension/enterprise.json")
+            cfg.pop("avg_daily_outgoing")
+            cfg.update(sessions=3, outcomes={"busy": 1}, conference={"enabled": True})
+            profile, out = root / "profile.json", root / "published"
+            profile.write_text(json.dumps(cfg))
+            subprocess.run([sys.executable, "-B", str(ROOT / "generate.py"), "--config", str(profile),
+                            "--output", str(out)], check=True, capture_output=True)
+            for name in ("conference_decisions", "media_streams"):
+                self.assertEqual((out / f"{name}.json").read_text(), "[]\n")
+            data = build_data.load_scenario("enterprise", "Enterprise", out)
+            self.assertEqual(len(data["sessions_v2"]), 3)
+            self.assertTrue(all(s["conference_id"] is None for s in data["sessions_v2"]))
+            self.assertEqual(len(data["participants"]), 6)
+
     def test_answered_duration_must_fit_window(self):
         cfg = load_json(ROOT / "config/enterprise.json")
         model = load_json(MODEL_PATH)
@@ -134,6 +349,13 @@ class PipelineTests(unittest.TestCase):
                     command = [sys.executable, "-B", str(ROOT / "generate.py"), "--output", str(dest),
                                "--config", str(profile)]
                     subprocess.run(command, check=True, capture_output=True)
+                    manifest = load_json(dest / "manifest.json")
+                    self.assertEqual(manifest["schema_version"], SCHEMA_VERSION)
+                    self.assertEqual(manifest["profile_sha256"], V1_PROFILE_HASHES[extension, slug])
+                    actual = {name: digest(dest / name) for name in manifest["files"]}
+                    self.assertEqual(actual, manifest["files"])
+                    signature = hashlib.sha256(json.dumps(actual, sort_keys=True).encode()).hexdigest()
+                    self.assertEqual(signature, V1_HASHES[extension, slug][0 if os.name == "nt" else 1])
                     report = load_json(dest / "validation.json")
                     checks = report["configured_vs_observed"]
                     self.assertEqual(report["sessions"], 600)

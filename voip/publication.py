@@ -9,15 +9,59 @@ import shutil
 import uuid
 from contextlib import contextmanager
 
-from .config import ROOT
+from .config import ROOT, conference_settings
+from .domain import V2_TABLES, direct_sidecars, validate_sidecars
 
 SAMPLE_ROOT = ROOT / "extension" / "sample"
 DASHBOARD_IDS = ("enterprise", "customer-support")
 
 GENERATOR_VERSION = "2.1"
 SCHEMA_VERSION = "phase1-18/v1"
+CONFERENCE_SCHEMA_VERSION = "phase2-conference/v2"
+V2_METADATA = {"attempt_projection_schema": SCHEMA_VERSION, "authoritative_sessions": "sessions_v2.json",
+               "topology_model": "audio_mcu/v1"}
 FLAT_EXPORTS = {"users.csv", "sessions.csv", "sessions.json", "session_context.csv", "validation.json"}
 TRACE_EXPORT = "media_trace.jsonl"
+
+
+def manifest_files(manifest):
+    version = manifest.get("schema_version") if isinstance(manifest, dict) else None
+    required = FLAT_EXPORTS
+    if version == CONFERENCE_SCHEMA_VERSION:
+        required = required | {name + ".json" for name in V2_TABLES}
+        if any(manifest.get(k) != value for k, value in V2_METADATA.items()):
+            raise ValueError("Invalid v2 manifest contract")
+        networks = manifest.get("effective_network_profiles")
+        if not isinstance(networks, dict) or "default" not in networks:
+            raise ValueError("Missing effective_network_profiles")
+    elif version != SCHEMA_VERSION:
+        raise ValueError(f"Unknown manifest schema_version {version!r}")
+    files = manifest.get("files")
+    if not isinstance(files, dict) or not required <= files.keys() <= required | {TRACE_EXPORT}:
+        raise ValueError("Invalid manifest file set or missing file checksums")
+    if version == CONFERENCE_SCHEMA_VERSION and manifest.get("trace_enabled") is not (TRACE_EXPORT in files):
+        raise ValueError("Inconsistent trace_enabled in v2 manifest")
+    return files
+
+
+def current_snapshot(root):
+    """Resolve one committed run; subsequent reads use the immutable snapshot."""
+    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    files = manifest_files(manifest)
+    run_id = manifest.get("run_id")
+    if not isinstance(run_id, str):
+        raise ValueError("manifest.json requires a run_id")
+    snapshot = root / "runs" / uuid.UUID(hex=run_id).hex
+    if json.loads((snapshot / "manifest.json").read_text(encoding="utf-8")) != manifest:
+        raise ValueError("Inconsistent manifest.json in snapshot")
+    if {p.name for p in snapshot.iterdir()} != files.keys() | {"manifest.json"}:
+        raise ValueError("Snapshot file set differs from manifest")
+    return manifest, snapshot
+
+
+def read_conference_tables(snapshot, manifest, sessions, users):
+    tables = {name: json.loads((snapshot / f"{name}.json").read_text(encoding="utf-8")) for name in V2_TABLES}
+    return validate_sidecars(tables, sessions, users, manifest["effective_network_profiles"], manifest["trace_enabled"])
 
 
 def digest(path):
@@ -110,27 +154,31 @@ def repair_exports(root):
     if not root.is_dir():
         raise ValueError(f"No publication directory at {root}")
     with publication_lock(root):
-        manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
-        run_id = uuid.UUID(hex=manifest["run_id"]).hex
-        snapshot = root / "runs" / run_id
-        files = manifest["files"]
-        if (not isinstance(files, dict)
-                or not FLAT_EXPORTS <= files.keys() <= FLAT_EXPORTS | {TRACE_EXPORT}
-                or json.loads((snapshot / "manifest.json").read_text(encoding="utf-8")) != manifest):
-            raise ValueError(f"Invalid snapshot manifest for {run_id}")
+        manifest, snapshot = current_snapshot(root)
+        run_id, files = manifest["run_id"], manifest["files"]
         with staging_directory(root) as prepared:
             for name, checksum in files.items():
                 target = prepared / name
                 shutil.copyfile(snapshot / name, target)
                 if digest(target) != checksum:
                     raise ValueError(f"Checksum mismatch for {run_id}/{name}")
+            if manifest["schema_version"] == CONFERENCE_SCHEMA_VERSION:
+                sessions = json.loads((prepared / "sessions.json").read_text(encoding="utf-8"))
+                with (prepared / "users.csv").open(encoding="utf-8", newline="") as roster:
+                    read_conference_tables(prepared, manifest, sessions, list(csv.DictReader(roster)))
             replace_flat_exports(root, prepared, files)
     return run_id
 
 
-def publish(root, cfg, model, users, sessions, context, diagnostics, extra_writer=None):
+def publish(root, cfg, model, users, sessions, context, diagnostics, extra_writer=None, *, conference_tables=None):
     scenario_id = cfg.get("scenario_id") or legacy_identity(cfg["org"], "queue" in cfg, "hierarchy" in cfg)
     check_destination(root, scenario_id)
+    settings = conference_settings(cfg, model) if "conference" in cfg else None
+    v2 = bool(settings and settings["enabled"])
+    version = CONFERENCE_SCHEMA_VERSION if v2 else SCHEMA_VERSION
+    if conference_tables is not None and not v2:
+        raise ValueError("Conference tables require the v2 schema")
+    profile = cfg if v2 or settings is None else {k: v for k, v in cfg.items() if k != "conference"}
     runs = root / "runs"
     runs.mkdir(parents=True, exist_ok=True)
     with staging_directory(runs) as temporary, staging_directory(root) as prepared:
@@ -142,20 +190,38 @@ def publish(root, cfg, model, users, sessions, context, diagnostics, extra_write
         run_id = uuid.uuid4().hex
         if extra_writer:
             extra_writer(stage, run_id)
+        if v2:
+            if conference_tables is None:
+                conference_tables = direct_sidecars(sessions, context, model)
+            networks = settings["media"]["network_profiles"]
+            traced = (stage / TRACE_EXPORT).is_file()
+            conference_tables = validate_sidecars(conference_tables, sessions, users, networks, traced)
+            for table in V2_TABLES:
+                (stage / f"{table}.json").write_text(json.dumps(conference_tables[table], indent=2) + "\n",
+                                                    encoding="utf-8")
         (stage / "validation.json").write_text(json.dumps(diagnostics, indent=2) + "\n", encoding="utf-8")
         files = {p.name: digest(p) for p in sorted(stage.iterdir())}
         manifest = {"run_id": run_id, "scenario_id": scenario_id, "generator_version": GENERATOR_VERSION,
-                    "schema_version": SCHEMA_VERSION, "python_version": platform.python_version(), "seed": cfg["seed"],
-                    "profile_sha256": config_hash(cfg), "model_sha256": config_hash(model),
+                    "schema_version": version, "python_version": platform.python_version(), "seed": cfg["seed"],
+                    "profile_sha256": config_hash(profile), "model_sha256": config_hash(model),
                     "peak_hours": cfg["peak_hours"], "timezone": cfg["timezone"], "files": files}
+        if v2:
+            manifest.update(V2_METADATA, effective_network_profiles=networks, trace_enabled=traced)
+            manifest_files(manifest)
         (stage / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         snapshot = runs / run_id
         for name in (*files, "manifest.json"):
             shutil.copyfile(stage / name, prepared / name)
         with publication_lock(root):
             current = root / "manifest.json"
-            if current.exists():
-                previous = published_identity(root, json.loads(current.read_text(encoding="utf-8")))
+            # A first publisher can stop after installing its snapshot but before
+            # replacing the root manifest. That immutable run still owns the root.
+            owners = (current,) if current.exists() else runs.glob("*/manifest.json")
+            for owner in owners:
+                current_manifest = json.loads(owner.read_text(encoding="utf-8"))
+                if current_manifest.get("schema_version") != version:
+                    raise ValueError(f"{root} belongs to schema {current_manifest.get('schema_version')!r}, got {version!r}")
+                previous = published_identity(root, current_manifest)
                 if previous != scenario_id:
                     raise ValueError(f"{root} belongs to scenario {previous!r}, got {scenario_id!r}")
             stage.rename(snapshot)

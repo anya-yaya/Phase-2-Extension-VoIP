@@ -32,6 +32,9 @@ def main():
     except (ValueError, OSError) as error:
         parser.error(f"profile {args.config}, model {args.model}: {error}")
     cfg, model = inputs.scenario, inputs.model
+    conference_enabled = cfg.get("conference", {}).get("enabled", False)
+    if conference_enabled and args.media_trace:
+        parser.error("--media-trace currently requires a phase1-18/v1 profile")
     streams = RandomStreams.from_seed(cfg["seed"])
     audit = {key: defaultdict(Counter) for key in ("expected", "variance", "observed")}
     users = build_users(cfg, model, inputs.networks, streams.roster, audit)
@@ -58,3 +61,5 @@ def main():
     except (OSError, ValueError) as error:
         parser.error(f"{args.output}: {error}")
     print(f"{cfg['org']}: validated {len(users)} users and {len(sessions)} sessions")
+    if conference_enabled:
+        print("Published phase2-conference/v2 with two-party sessions and zero conference decisions.")
