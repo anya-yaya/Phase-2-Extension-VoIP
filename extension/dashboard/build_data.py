@@ -4,6 +4,7 @@ import argparse
 import sys
 import csv
 import json
+from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
 
@@ -87,18 +88,101 @@ def dashboard_rows(snapshot):
     return {"users": users, "sessions": sessions, "context": context}
 
 
+def millis(stamp):
+    return round(datetime.fromisoformat(stamp).timestamp() * 1000)
+
+
+def legacy_meetings(rows):
+    context = {c["session_id"]: c for c in rows["context"]}
+    meetings = {}
+    for row in rows["sessions"]:
+        sid = row["session_id"]
+        end = row["duration_ms"]
+        answered = row["call_outcome"] == "answered"
+        early = int(context[sid].get("early_media_duration_ms") or 0)
+        answer = end - row["media_duration_ms"] + early if answered else None
+        lanes = [dict(user=row[role + "_id"], role=role, spans=[dict(start=answer, end=end)])
+                 for role in ("caller", "callee")] if answered else []
+        meetings[sid] = dict(kind="two_party", answer=answer, mcu=None, end=end, lanes=lanes,
+                             unique=len(lanes), peak=len(lanes), paths=[], decision=None)
+    return meetings
+
+
+def speech_overlay(spurts, start, end):
+    # Exact offsets for sparse intervals. Dense intervals have bounded resolution even
+    # when the configured speaking rate or duration increases by orders of magnitude.
+    if len(spurts) <= 32:
+        return {"talk": spurts}
+    bins = [0] * 96
+    duration = end - start
+    for left, right in spurts:
+        a, b = (left-start)*96, (right-start)*96
+        for i in range(a//duration, (b-1)//duration+1):
+            bins[i] += min(b, (i+1)*duration) - max(a, i*duration)
+    return {"density": [round(100 * value/duration) for value in bins]}
+
+
+def conference_meetings(tables):
+    meetings, origins, endpoints = {}, {}, {}
+    changes = defaultdict(Counter)
+    for row in tables["sessions_v2"]:
+        sid = row["session_id"]
+        origin = origins[sid] = millis(row["start_time"])
+        meetings[sid] = dict(kind=row["session_kind"], end=row["duration_ms"],
+            answer=millis(row["answer_time"])-origin if row["answer_time"] else None,
+            mcu=millis(row["mcu_start_time"])-origin if row["mcu_start_time"] else None,
+            lanes=[], unique=0, peak=0, paths=[], decision=None)
+    for p in tables["participants"]:
+        sid = p["session_id"]
+        origin, meeting = origins[sid], meetings[sid]
+        endpoints[p["participant_id"]] = p["user_id"] if p["user_id"] is not None else "MCU_BRIDGE"
+        if not p["attendance_intervals"]:
+            continue
+        speech = defaultdict(list)
+        for t in p["talk_spurts"]:
+            speech[t["interval_index"]].append([millis(t["start_time"])-origin, millis(t["end_time"])-origin])
+        spans = []
+        for span in p["attendance_intervals"]:
+            start, end = millis(span["joined_at"])-origin, millis(span["left_at"])-origin
+            spans.append(dict(start=start, end=end, **speech_overlay(speech[span["interval_index"]], start, end)))
+            if p["user_id"] is not None:
+                changes[sid][start] += 1
+                changes[sid][end] -= 1
+        meeting["lanes"].append(dict(user=p["user_id"], role=p["session_role"], spans=spans))
+        meeting["unique"] += int(p["user_id"] is not None)
+    for sid, ticks in changes.items():
+        current = 0
+        for tick in sorted(ticks):
+            current += ticks[tick]
+            meetings[sid]["peak"] = max(meetings[sid]["peak"], current)
+    for stream in tables["media_streams"]:
+        meetings[stream["session_id"]]["paths"].append(dict(
+            sender=endpoints[stream["sender_participant_id"]], receiver=endpoints[stream["receiver_participant_id"]],
+            kind=stream["path_kind"], codec=stream["codec"], network=stream["network_profile_id"],
+            ms=millis(stream["end_time"])-millis(stream["start_time"]), sent=stream["sent_packet_count"],
+            received=stream["received_packet_count"], lost=stream["network_lost_packet_count"],
+            late=stream["late_discard_count"], jitter=stream["receiver_jitter_ms"]))
+    for d in tables["conference_decisions"]:
+        meetings[d["session_id"]]["decision"] = d["decision"]
+    return meetings
+
+
 def bundle(enterprise_root=None, support_root=None):
     data = []
     for slug, name, root in (("enterprise", "Enterprise", enterprise_root),
                              ("customer-support", "Customer Support", support_root)):
         try:
-            data.append(load_scenario(slug, name, root))
+            data.append(load_scenario(slug, name, root, compact=True))
         except (OSError, TypeError, ValueError, KeyError) as error:
             raise ValueError(f"Dashboard slot {slug!r}: {error}") from error
+    if all("schema_version" not in item for item in data):
+        # The frozen v1/v1 wire format is normalized on load by app.js.
+        for item in data:
+            del item["meetings"]
     return "window.VOIP_DATA = " + json.dumps(data, separators=(",", ":")) + ";\n"
 
 
-def load_scenario(slug, name, root=None):
+def load_scenario(slug, name, root=None, *, compact=False):
     root = root or HERE.parent / "sample" / slug
     manifest, snapshot = current_snapshot(root)
     run_id = manifest["run_id"]
@@ -116,7 +200,12 @@ def load_scenario(slug, name, root=None):
     rows = dashboard_rows(snapshot)
     if manifest["schema_version"] == CONFERENCE_SCHEMA_VERSION:
         tables = read_conference_tables(snapshot, manifest, rows["sessions"], rows["users"])
-        rows.update(tables, schema_version=CONFERENCE_SCHEMA_VERSION)
+        rows.update(meetings=conference_meetings(tables), schema_version=CONFERENCE_SCHEMA_VERSION,
+                    traced=manifest["trace_enabled"])
+        if not compact:
+            rows.update(tables)
+    else:
+        rows["meetings"] = legacy_meetings(rows)
     return {"id": slug, "name": name, "run_id": run_id, **rows,
             "peak": peak, "timezone": timezone}
 

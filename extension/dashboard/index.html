@@ -20,12 +20,20 @@
       <label>Scenario <select id="scenario"><option value="both">Compare both</option><option value="enterprise">Enterprise</option><option value="customer-support">Customer Support</option></select></label>
       <label>Call category <select id="category"><option value="all">All categories</option></select></label>
       <label>Outcome <select id="outcome"><option value="all">All outcomes</option></select></label>
-      <label>Endpoint role <select id="role"><option value="all">All roles</option></select></label>
+      <label>Routed endpoint role <select id="role"><option value="all">All roster roles</option></select></label>
+      <label>Participant role <select id="participant"><option value="all">All participant roles</option></select></label>
     </section>
     <div id="summary" class="summary" aria-live="polite"></div>
-    <p class="hint">Hours use the scenario’s local timezone. Role and department counts include both participants. Hover over a bar or node for details.</p>
-    <section id="charts" class="grid" aria-label="Call visualizations"></section>
-    <section id="networks" class="grid" aria-label="Communication networks"></section>
+    <nav class="views" aria-label="Analysis view">
+      <button id="show-attempts" type="button" aria-pressed="true">Call attempts</button>
+      <button id="show-media" type="button" aria-pressed="false">Attendance and media</button>
+    </nav>
+    <div id="attempt-view">
+      <p class="hint">Hours use the scenario’s local timezone. Each attempt contributes its two routed endpoints to the role and department charts.</p>
+      <section id="charts" class="grid" aria-label="Call visualizations"></section>
+      <section id="networks" class="grid" aria-label="Communication networks"></section>
+    </div>
+    <section id="media-view" class="grid" aria-label="Conference and media comparisons" hidden></section>
   </main>
 </body>
 </html>

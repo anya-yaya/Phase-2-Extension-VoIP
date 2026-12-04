@@ -6,9 +6,20 @@ The current Enterprise and Customer Support datasets are published to
 Each manifest identifies the snapshot under `runs/<run_id>/`. Read the matching `validation.json` there to reconcile a run with the dashboard. The builder checks both scenario identities, manifests, output checksums, and chart inputs before embedding the data. Follow the [extension build commands](README.md)
 to generate, embed, and check a new pair of runs.
 
-## Run inputs and evidence
+## Conference release qualification
 
-Fresh version 2.1 runs used the [Enterprise profile](../config/extension/enterprise.json) (seed 142), [Customer Support profile](../config/extension/customer-support.json) (seed 183), and [shared model](../config/model.json). Both simulate 5–11 January 2026 in Asia/Kolkata. Each reproduced the dashboard bundle’s roster, sessions, and context. The checks compared all session CSV values against the typed JSON values and verified one matching context row per session. These figures describe those inputs and generator version. The rerun also verified that the five exports match their manifest checksums, that repair restores an altered flat export from its snapshot, and that the fresh bundle passes `build_data.py --check`.
+The v2.0.0 qualification used both full conference profiles with `--media-trace` in temporary roots. Each run contained 600 primary attempts. Both profiles were repeated with their supplied seeds. Snapshot and flat-file checksums reconciled; deterministic files matched and trace content matched after normalizing the per-publication run ID.
+
+| Conference profile | Seed | Admitted conferences | Trace bytes per run | Peak generator working set |
+|---|---:|---:|---:|---:|
+| Enterprise | 142 | 53 | 2,066,330,971 | 70.1 MiB |
+| Customer Support | 183 | 37 | 3,208,973,312 | 93.2 MiB |
+
+All four schema pairings passed dashboard build, bundle check and browser interaction checks. The traced v2/v2 bundle was 2,524,921 bytes with a peak builder working set of 79.5 MiB on the qualification host. Root pytest reported 33 passed and one Windows skip for POSIX file modes. The following tables describe the frozen two-party attempt projection and its original sampler and graph audits.
+
+## Two-party run inputs and evidence
+
+The reference runs recorded generator version 2.1 and used the [Enterprise profile](../config/extension/enterprise.json) (seed 142), [Customer Support profile](../config/extension/customer-support.json) (seed 183), and [shared model](../config/model.json). Both simulate 5–11 January 2026 in Asia/Kolkata. Each reproduced the dashboard bundle’s roster, sessions, and context. The checks compared all session CSV values against the typed JSON values and verified one matching context row per session. These figures describe those inputs and generator version. The rerun also verified that the five exports match their manifest checksums, that repair restores an altered flat export from its snapshot, and that the fresh bundle passes `build_data.py --check`.
 
 ## Structural and export results
 

@@ -113,6 +113,114 @@ class PipelineTests(unittest.TestCase):
         return ["generate.py", "--config", str(profile), "--model", str(model_path), "--output", str(out),
                 "--media-trace"], out
 
+
+    def test_dashboard_mixed_versions_traces_and_checksums(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            inputs = {}
+            modes = ("v1", "v1-traced", "v2", "v2-traced")
+            for slug, category in (("enterprise", "business"), ("customer-support", "support")):
+                profile = load_json(ROOT / "config/extension" / f"{slug}-conference.json")
+                profile.pop("avg_daily_outgoing")
+                profile.pop("duration_model", None)
+                profile.update(sessions=3, categories={category: 1})
+                model = load_json(MODEL_PATH)
+                model["categories"][category]["seconds"] = [5, 5]
+                for mode in modes:
+                    profile["conference"] = {"enabled": mode.startswith("v2")}
+                    profile_path, model_path = base / "profile.json", base / "model.json"
+                    profile_path.write_text(json.dumps(profile))
+                    model_path.write_text(json.dumps(model))
+                    out = inputs[slug, mode] = base / f"{slug}-{mode}"
+                    cmd = ["generate.py", "--config", str(profile_path), "--model", str(model_path), "--output", str(out)]
+                    if mode.endswith("traced"):
+                        cmd.append("--media-trace")
+                    with patch.object(sys, "argv", cmd), redirect_stdout(StringIO()):
+                        cli.main()
+                    manifest = load_json(out / "manifest.json")
+                    snapshot = out / "runs" / manifest["run_id"]
+                    for name, checksum in manifest["files"].items():
+                        self.assertEqual(digest(out / name), checksum)
+                        self.assertEqual(digest(snapshot / name), checksum)
+            with patch.object(build_data, "HERE", base):
+                for left in modes:
+                    for right in modes:
+                        args = ["build_data.py", "--enterprise-root", str(inputs["enterprise",left]),
+                                "--customer-support-root", str(inputs["customer-support",right])]
+                        with self.subTest(left=left, right=right), patch.object(sys, "argv", args):
+                            build_data.main()
+                            with patch.object(sys, "argv", args+["--check"]):
+                                build_data.main()
+                            js = (base / "data.js").read_text(encoding="utf-8")
+                            items = json.loads(js.removeprefix("window.VOIP_DATA = ").removesuffix(";\n"))
+                            for d, mode in zip(items,(left,right)):
+                                self.assertEqual(len(d["sessions"]), 3)
+                                self.assertNotIn("participants", d)
+                                self.assertNotIn("conference_decisions", d)
+                                if left.startswith("v1") and right.startswith("v1"):
+                                    self.assertNotIn("meetings", d)
+                                    continue
+                                self.assertEqual(len(d["meetings"]), 3)
+                                paths = [p for m in d["meetings"].values() for p in m["paths"]]
+                                if mode.startswith("v1"):
+                                    self.assertFalse(paths)
+                                else:
+                                    self.assertTrue(paths)
+                                    self.assertTrue(all((p["received"] is not None) == mode.endswith("traced") for p in paths))
+            root = inputs["customer-support", "v2-traced"]
+            m = load_json(root / "manifest.json")
+            with (root / "runs" / m["run_id"] / "media_trace.jsonl").open("ab") as f:
+                f.write(b"corrupt")
+            with self.assertRaisesRegex(ValueError, "Checksum mismatch for media_trace"):
+                build_data.bundle(inputs["enterprise", "v2"], root)
+
+    def test_dashboard_normalizes_attendance_and_bounds_speech_size(self):
+        users, rows, context, tables = conference_fixture()
+        rows[0]["media_duration_ms"] += 200
+        context[0]["early_media_duration_ms"] = "200"
+        rows.append(dict(rows[0], session_id="busy", call_outcome="busy"))
+        context.append(dict(context[0], session_id="busy"))
+        meetings = build_data.legacy_meetings(dict(sessions=rows, context=context))
+        self.assertEqual([p["spans"] for p in meetings["s1"]["lanes"]], [[dict(start=1000,end=4000)]]*2)
+        self.assertEqual(meetings["busy"]["lanes"], [])
+        self.assertEqual((rows[1]["caller_id"],rows[1]["callee_id"]), ("a","b"))
+        meeting = build_data.conference_meetings(tables)["s1"]
+        self.assertEqual((meeting["unique"], meeting["peak"]), (3,3))
+        self.assertEqual(len(next(p for p in meeting["lanes"] if p["user"]=="c")["spans"]), 2)
+        self.assertEqual(sum(p["sent"] for p in meeting["paths"]), 800)
+        spans = [[i,i+1] for i in range(0,9600,2)]
+        self.assertEqual(build_data.speech_overlay(spans,0,9600), {"density": [50]*96})
+
+    def test_dashboard_bundle_size_independent_of_packet_count(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            cmd, out = self.conference_cli_inputs(base)
+            profile_path = Path(cmd[cmd.index("--config")+1])
+            cfg = load_json(profile_path)
+            cfg["codecs"] = {"PCMU": 1}
+            profile_path.write_text(json.dumps(cfg))
+            sizes = []
+            support = base / "support"
+            users, sessions, context, _ = conference_fixture()
+            publish(support, load_json(ROOT / "config/extension/customer-support.json"), load_json(MODEL_PATH),
+                    users, sessions, context, {})
+            # Same two attempts and participants, ten times the packetization rate.
+            for ptime in (20,2):
+                model_path = Path(cmd[cmd.index("--model")+1])
+                model = load_json(model_path)
+                model["codec_packet_ms"]["PCMU"] = ptime
+                model_path.write_text(json.dumps(model))
+                with patch.object(sys,"argv",cmd), redirect_stdout(StringIO()):
+                    cli.main()
+                bundle = build_data.bundle(out, support)
+                data = json.loads(bundle.removeprefix("window.VOIP_DATA = ").removesuffix(";\n"))[0]
+                sizes.append(((out/"media_trace.jsonl").stat().st_size, len(bundle.encode("utf-8")),
+                              sum(len(m["paths"]) for m in data["meetings"].values())))
+            self.assertGreater(sizes[1][0], 8*sizes[0][0])
+            self.assertEqual(sizes[0][2], sizes[1][2])
+            self.assertLess(abs(sizes[1][1]-sizes[0][1]), .02*sizes[0][1])
+
+
     def test_forced_conference_rejoin_mix_minus_self_and_six_legs(self):
         with tempfile.TemporaryDirectory() as tmp:
             cmd, out = self.conference_cli_inputs(Path(tmp))

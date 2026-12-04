@@ -1,6 +1,6 @@
 # Environment Configuration Specification
 
-The Phase 2 extension generates synthetic VoIP participant and call-attempt records for two environments. Enterprise models communication within and across departments and with external partners. Customer Support Center models a staffed inbound queue alongside ordinary internal communication. Both environments use the same generator and session schema.
+The Phase 2 extension generates synthetic VoIP participant and call-attempt records for two environments. Enterprise models communication within and across departments and with external partners. Customer Support Center models a staffed inbound queue alongside ordinary internal communication. Both environments support the frozen two-party schema and the opt-in MCU schema.
 
 ## Configuration design
 
@@ -10,6 +10,8 @@ The scenario JSON supplies the observation window, population, traffic weights, 
 |---|---|
 | [Enterprise example](../config/extension/enterprise.json) | Runnable Enterprise profile, seed 142 |
 | [Customer Support Center example](../config/extension/customer-support.json) | Runnable Service Desk profile, seed 183 |
+| [Enterprise conference profile](../config/extension/enterprise-conference.json) | Adds MCU meetings to the Enterprise primary schedule, seed 142. |
+| [Customer Support conference profile](../config/extension/customer-support-conference.json) | Adds supervisor barge-in to the Support primary schedule, seed 183. |
 | [Shared model](../config/model.json) | Default category rules, compatibility, and codec packet intervals |
 | [Generator](../generate.py) | Loads and validates configuration, builds users and calls, validates records, and exports the dataset |
 | [User Schema Specification](user-schema-specification.md) | Participant field definitions and roster assignment rules |
@@ -22,6 +24,10 @@ python generate.py --config config/extension/customer-support.json --output exte
 ```
 
 Each run publishes `users.csv`, `sessions.csv`, `sessions.json`, `session_context.csv`, and `validation.json` under its manifest-selected snapshot. Use dedicated destinations for the two scenarios. The extension IDs are `enterprise` and `customer-support`, while the baseline IDs have a `baseline-` prefix. Session IDs restart each run. Join context to sessions within the same run, and use the manifest’s run identifier when combining datasets. These exports describe modeled call attempts and media metadata.
+
+## Conference mode by environment
+
+Enterprise adds hierarchy-weighted invitees to selected answered calls. Customer Support tests supervisor availability after a served offer has been answered. A busy lead can fall back to the manager. The overlay preserves queue waits, redials, abandonments and time-to-answer for the same seed. Select a fresh output root when switching schema family. See the [configuration defaults](configuration-schema-specification.md#conference-settings).
 
 ## Observation period
 

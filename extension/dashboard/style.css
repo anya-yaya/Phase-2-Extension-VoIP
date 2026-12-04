@@ -23,3 +23,20 @@ button:hover,button:focus-visible{background:#e6f1f7;outline:2px solid #337e8c;o
 .panel canvas{width:100%;height:auto;display:block;touch-action:pan-y}
 .panel select{padding:5px;font-size:.8rem;max-width:105px}
 .tooltip{position:fixed;z-index:5;max-width:240px;background:#102c43;color:white;border-radius:5px;padding:6px 9px;font-size:.8rem;pointer-events:none}
+[hidden]{display:none!important}
+.views{display:flex;gap:4px;margin:20px 0;border-bottom:1px solid #b7c9d3}
+.views button{padding:11px 18px;border:0;background:transparent;border-radius:6px 6px 0 0;font-weight:650}
+.views button[aria-pressed=true]{color:#fff;background:#174763}
+.analysis{padding:18px}.analysis h2{font-size:1.08rem}.analysis h3{font-size:.9rem;margin:16px 0 7px}
+.analysis .hint{line-height:1.5;margin:7px 0 14px}.analysis.wide{grid-column:1/-1}
+.analysis select{max-width:100%;width:100%}.analysis .controls{margin:10px 0}
+.table-scroll{overflow:auto;max-height:320px}.analysis table{width:100%;border-collapse:collapse;font-size:.84rem}
+.analysis th,.analysis td{text-align:left;padding:7px 9px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+.analysis th{position:sticky;top:0;background:#edf4f6;color:#254458}
+.hist-row{display:grid;grid-template-columns:76px 1fr 40px;align-items:center;gap:8px;font-size:.85rem;margin:5px 0}
+.hist-bar{height:12px;display:block;border-radius:2px}
+.timeline-row{display:grid;grid-template-columns:minmax(90px,19%) 1fr;gap:10px;align-items:center;margin:7px 0;font-size:.82rem}
+.timeline-track{height:23px;background:#edf3f4;position:relative}.attendance,.speech,.time-mark{position:absolute}
+.attendance{background:#a8cece;top:3px;bottom:3px}.attendance.bridge{background:repeating-linear-gradient(45deg,#78869b,#78869b 3px,#bec7d3 3px,#bec7d3 6px)}
+.speech{background:#17596c;top:7px;bottom:7px}.time-mark{height:100%;border-right:1px dashed #83522c;pointer-events:none}
+.marker-key{color:#684423;font-size:.83rem}.analysis summary{cursor:pointer;color:#225875;font-weight:600;font-size:.85rem}

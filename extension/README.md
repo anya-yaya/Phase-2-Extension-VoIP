@@ -1,6 +1,6 @@
 # Phase 2 extension
 
-Open [Synthetic VoIP Explorer](dashboard/index.html) from the project folder. The [research and implementation report](research-findings.html) provides background on the scenario assumptions. The dashboard uses local data and does not need a web server. Its filters update all charts. Change the graph’s minimum pair count to show more or fewer connections, and use each chart’s **Save PNG** button to export it separately.
+Open [Synthetic VoIP Explorer](dashboard/index.html) from the project folder. The [research and implementation report](research-findings.html) provides background on the scenario assumptions. The dashboard uses local data and does not need a web server. Its filters update all charts. Change the graph’s minimum pair count to show more or fewer connections, and use an attempt chart’s **Save PNG** button to export it separately.
 
 Run these commands from the directory containing `generate.py` with Python 3.11 or newer.
 
@@ -67,7 +67,7 @@ Each call attempt gets a sequential `session_id` starting at `VOIP-000001`. The 
 
 When combining exports, read each publication’s `run_id` from its manifest and use `(run_id, session_id)` as the key. Resolve parent references with `(run_id, parent_session_id)`. The `session_id` is a protocol-independent dataset key. If SIP traces are added, use a separate `sip_call_id` for trace correlation.
 
-The session files preserve the Phase 1 schema. The participant export includes supervisor IDs. Context adds reporting direction and, for queued support calls, queue wait and disposition. For an abandoned attempt, `callee_id` identifies the modeled routing destination. Queue wait precedes endpoint ringing. A redial links to a prior abandoned attempt and may route to another agent.
+The attempt projection preserves the Phase 1 schema in both modes. The roster export includes reporting links. Context adds reporting direction and, for queued support calls, queue wait and disposition. For an abandoned attempt, `callee_id` identifies the modeled routing destination. Queue wait precedes endpoint ringing. A redial links to a prior abandoned attempt and may route to another agent.
 
 ### Participant identifiers and dialing addresses
 
@@ -85,10 +85,24 @@ Both extension profiles model one-way SIP early media. The `early_media` setting
 
 The session fields `media_duration_ms` and `packet_count` include early and connected media. Subtract `early_media_duration_ms` and `early_media_packet_count` from the matching context row to obtain connected-media totals. Early media overlaps ringing or queue wait, so it adds no elapsed time to `duration_ms`. See the [session and context validation tables](dataset-validation-specification.md#traceability-matrix) for field rules by outcome.
 
+### Conference datasets
+
+Generate `config/extension/enterprise-conference.json` and `config/extension/customer-support-conference.json` in separate v2 output roots. Use either dashboard root override to compare one conference run with the default sample in the other slot. The [root guide](../README.md#verify-each-dashboard-pairing) gives the build and check commands for every pairing.
+
 ### Using the dashboard
 
-Select one scenario or compare both. Filters select the call category, outcome, and role of either endpoint. Hours use the scenario’s local timezone. Summary medians use total elapsed attempt duration. Role and department counts include both endpoints. Network edges group calls between unordered participant pairs. Hover over a bar or node for details. The graph threshold applies to the selected scenario’s filtered pair counts.
+Select one scenario or compare both. Routed endpoint role filters on the original caller or callee. Participant role filters on attending humans by roster or session role. Category and outcome still apply to the entire attempt. Hours use the scenario’s local timezone. Summary medians use total elapsed attempt duration. Role and department counts include both endpoints. Network edges group calls between unordered participant pairs. Hover over a bar or node for details. The graph threshold applies to the selected scenario’s filtered pair counts.
+
+| Attendance and media panel | How to read it |
+|---|---|
+| Conference size | Each realized conference contributes once to its distinct-human size bin. A rejoin counts once. |
+| Peak concurrent attendees | Compares distinct humans with the maximum simultaneously present, excluding the bridge. |
+| Join, leave, and speech timeline | Select an answered session. Lanes show attendance, gaps, speech and a separate bridge lane. Markers use seconds from attempt start. |
+| Supervisor escalations | Counts eligible served offers, selections, admissions and rejections. Admission share uses eligible offers. Supervisor delay starts at answer and queue time-to-answer starts at entry. |
+| Receiver QoS | Filter by receiver, path, codec and network. Loss is lost divided by sent packets. Median and p90 jitter use one terminal measurement in ms per stream with receptions. |
+| Co-attendance graph | Undirected human pairs with positive overlap, weighted by shared seconds or distinct shared conferences. |
+| Media-flow graph | Directed sender-to-receiver segments weighted by sent packets or active stream seconds. The MCU node groups bridges within each scenario. |
 
 The dashboard remembers each scenario’s network threshold as you change filters or switch views during the same page visit.
 
-The browser reads `dashboard/data.js`. Rebuild it after publishing either extension sample, then refresh the page. The builder checks each scenario identity, schema version, required filenames and checksums, dashboard columns, unique IDs, and joins between users, sessions, and context. It reads peak hours and timezone from the verified manifest. Use the scenario, file, and record ID in a build error to find the affected input. `--check` verifies the inputs and compares the expected bundle with the existing file. Packet-level QoS analysis uses the optional [trace export](protocol-codec-assignment-specification.md#directional-traces-and-receiver-statistics).
+The browser reads `dashboard/data.js`. Rebuild it after publishing either extension sample, then refresh the page. The builder checks each scenario identity, schema version, required filenames and checksums, dashboard columns, unique IDs, and joins between users, sessions, and context. It reads peak hours and timezone from the verified manifest. Use the scenario, file, and record ID in a build error to find the affected input. `--check` verifies the inputs and compares the expected bundle with the existing file. V2 receiver measurements come from stream summaries reconciled against the optional [trace export](protocol-codec-assignment-specification.md#directional-traces-and-receiver-statistics).

@@ -2,6 +2,12 @@
 
 This specification describes how the Phase 2 extension generates synthetic communication participants for the Enterprise and Customer Support scenarios. Each participant is a modeled caller or callee. The generator writes one row per participant to `users.csv`, and each session references that roster through `caller_id` and `callee_id`.
 
+## Roster identity and v2 attendance
+
+`users.csv` identifies people across attempts within one run. In `participants.json`, a human row has a session-specific `participant_id`, a `session_id`, a roster `user_id`, a session role and send/receive permissions. For example, a roster team lead can hold the session role `supervisor`. Streams reference participant IDs at both ends.
+
+Attendance spans are half-open `[joined_at, left_at)` UTC intervals indexed from zero. A rejoin adds an interval to the same participant. Human talk spurts reference their attendance interval. An `MCU_BRIDGE` row has role `bridge`, null `user_id`, and attendance from MCU activation to call end. Human counts and co-attendance exclude it. Unanswered attempts retain their routed endpoints and have no connected attendance.
+
 ## Generation mechanism
 
 1. The generator loads the selected scenario profile and the shared model rules. It validates the configured roles, population counts, and network pools, then initializes a dedicated roster RNG from the scenario seed.

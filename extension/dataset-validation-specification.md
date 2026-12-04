@@ -1,6 +1,6 @@
 # Dataset Validation Specification
 
-The generator validates configuration before creating users and validates the in-memory roster, sessions, and context before export. A structural error stops the run. Statistical and network reviews describe the generated result and can flag it for review. This specification covers the Enterprise and Customer Support extension profiles. See the [fresh validation report](dataset-validation-report.md) for observed results.
+The generator validates configuration before creating users and validates the in-memory roster, sessions, and context before export. A structural error stops the run. Configured-versus-observed checks enforce acceptance thresholds. Sampler-choice and graph-range diagnostics are descriptive. This specification covers the Enterprise and Customer Support extension profiles. See the [fresh validation report](dataset-validation-report.md) for observed results.
 
 ## Enforced validation rules
 
@@ -21,11 +21,13 @@ Validation checks the roster role counts against the configured population and r
 
 Validation replays reservations using the configured line capacity. Ordinary calls reserve both endpoints from start to end. A queued caller reserves a line for the attempt. Served agents reserve a line from ringing through wrap-up. Abandoned attempts reserve no agent line. The validator also checks customer availability across queue attempts.
 
-`validation.json` reports checks on in-memory records. Publication records SHA-256 hashes for the serialized outputs in the manifest. The dashboard build checks scenario identity and manifest schema version, compares the root and snapshot manifests, and verifies the required files and listed checksums. It also checks the required chart fields, unique IDs, and the one-to-one session-to-context join and both endpoint references. The [trace schema](protocol-codec-assignment-specification.md#directional-traces-and-receiver-statistics) describes the optional packet sidecar. Its packet/summary checks run in the regression suite.
+`validation.json` reports checks on in-memory records. Publication records SHA-256 hashes for the serialized outputs in the manifest. The dashboard build checks scenario identity and manifest schema version, compares the root and snapshot manifests, and verifies the required files and listed checksums. It also checks the required chart fields, unique IDs, and the one-to-one session-to-context join and both endpoint references. The [trace schema](protocol-codec-assignment-specification.md#directional-traces-and-receiver-statistics) describes the optional packet sidecar. The CLI checks the staged trace before committing a snapshot.
 
 ## Traceability matrix
 
 ### Session export
+
+This matrix describes the frozen attempt projection in both schema families.
 
 The CSV and JSON session exports have the same 18 fields in fixed order. Each row must pair with exactly one context row in the same position with the same ID. The JSON export preserves native values, including nulls represented by blanks in CSV.
 
@@ -110,7 +112,23 @@ A rule can have multiple origins. Protocol-derived rules explain technical seman
 | Early media and packet counts | The possibility of pre-answer SIP media is **protocol-derived**. Probabilities, limits and codec intervals are **configuration-derived**. One-way early media, two-way connected media, and fixed-interval packet estimates are **synthetic assumptions**. |
 | Export and review rules | Session IDs, UTC format, WAV placeholders, schema, and statistical review bands are **synthetic assumptions**. Optional graph review bounds are **configuration-derived**. |
 
-## Statistical validation
+## Three-level conference validation
+
+| Level | Evidence and enforced checks |
+|---|---|
+| Session | Validate the primary v1 projection first. Compare the post-overlay primary ledger to offered arrivals and original attempts, including waits and retries. Verify answer time, unique humans, peak simultaneous humans, first MCU join, topology coverage and total sent packets. |
+| Participant | Resolve humans to the roster and streams to same-session endpoints. Replay primary and additional reservations. Check shifts, supervisor eligibility and permissions, positive rejoin gaps and disjoint half-open attendance. Exclude the bridge from human counts. |
+| Stream | Reconcile directed segments with attendance and topology, codec, clock, packet interval and network profile. With tracing, independently check staged packets and terminal summaries, including timestamp progression, mix-minus-self, loss, late discards, reordering and receiver jitter. |
+
+## Configured versus observed
+
+Each `configured_vs_observed` entry includes `observed`, `expected`, `acceptance_range`, `unit`, `denominator`, `cohort`, `sample_size`, `minimum_sample_size` and `status`. A `review` result blocks publication. An `insufficient_sample` result leaves that statistical comparison inconclusive. Structural checks still run on every applicable record.
+
+Both modes check category and outcome mix, connected duration statistics, offered and accepted arrival gaps, and queue service level where applicable. Connected duration bounds account for eligible patterns and packet rounding. The Support service-level denominator includes abandoned offers; the numerator counts served offers whose wait plus ring time meets the configured window.
+
+V2 adds selection share, requested size bins, proposed and realized attendance behaviour, supervisor admissions and join delay, speech overlap and exact primary-schedule parity. Traced v2 reports loss and terminal receiver jitter by path kind and network profile. MOS is `unavailable (no quality model configured)`.
+
+## Sampler-choice diagnostics
 
 The generator compares eight sets of draws against their conditional expectations. They cover roster activity, newly selected ordinary caller activity, initial category, ordinary relationship pool, signaling, media, codec, and ordinary outcome. Expected counts sum the actual probability at each audited draw, taking eligibility, category changes, and compatibility into account. A review flag is raised when the absolute difference exceeds the larger of **three counts** and **three estimated standard deviations**. Roster activity uses the 25% / 55% / 20% assignment weights over the entire roster. Queue outcomes receive a service summary. Distribution reviews are diagnostic.
 
@@ -129,7 +147,8 @@ An optional `graph_review_ranges` profile object provides inclusive bounds for s
 - [ ] Join every session to its context and both endpoints within the same run.
 - [ ] Reconcile elapsed time, early and connected media, packet counts, outcome, and WAV references.
 - [ ] Review parent links, queue timing and disposition, and local-day caps.
-- [ ] Inspect conditional statistical flags and queue service results.
+- [ ] Review configured-versus-observed sample sizes and bounds, the separate sampler audit, and queue service results.
+- [ ] For v2, reconcile authoritative attendance and stream totals. For traced runs, verify staged receiver measurements and manifest checksums.
 - [ ] Review network metrics and record the status of any configured bounds.
 - [ ] Store the report alongside the immutable run outputs for later comparison.
 

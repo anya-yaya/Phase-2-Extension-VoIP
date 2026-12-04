@@ -2,18 +2,42 @@
 
 This framework generates synthetic VoIP call-attempt metadata for an Enterprise Environment and a Customer Support Centre. Seeded rules model participant behaviour, traffic and queueing. Optional packet traces provide directional media timing for analysis. The implementation uses statistical sampling and produces metadata suitable for downstream AI work.
 
+**Release v2.0.0** supports the frozen two-party `phase1-18/v1` contract and the opt-in `phase2-conference/v2` contract with `audio_mcu/v1` topology. Manifests record `generator_version` as `2.1`. Use `schema_version` to choose the reader.
+
 ## Setup and generation
 
-Use Python 3.11 or newer from the project root to generate datasets, build the dashboard bundle, and run the tests. To view an existing bundle, open it in a modern browser with JavaScript and Canvas support. The Python tools use the standard library and the browser code uses built-in APIs, so setup requires no package installation. The workspace has no `requirements.txt`, `pyproject.toml`, or `package.json`. On Windows, run `python --version` to check the interpreter. On systems that expose it as `python3`, use that command in the examples.
+Use Python 3.11 or newer from the project root to generate datasets, build the dashboard bundle, and run the tests. To view an existing bundle, open it in a modern browser with JavaScript and Canvas support. The Python tools use the standard library and the browser code uses built-in APIs, so generation and dashboard viewing require no third-party packages. The release test command requires pytest. The workspace has no `requirements.txt`, `pyproject.toml`, or `package.json`. On Windows, run `python --version` to check the interpreter. On systems that expose it as `python3`, use that command in the examples.
 
 | Location | Purpose |
 |---|---|
 | `generate.py`, `voip/` | CLI entry point, generator, validation, publication, and trace modules |
-| `config/`, `config/extension/` | Shared model and baseline profiles, plus the two extended scenario profiles |
+| `config/`, `config/extension/` | Shared model, four two-party profiles, and two opt-in conference profiles |
 | `generated/` | Local baseline or ad hoc outputs, ignored by Git |
 | `extension/sample/` | Published Enterprise and Customer Support extension runs used by the dashboard |
 | `extension/dashboard/` | Snapshot builder, embedded data, HTML, CSS, and chart scripts |
 | `extension/*.md`, `tests/` | Technical specifications and pipeline regression tests |
+
+### Repository layout
+
+```text
+generate.py
+voip/                         # CLI, generation, validation and publication
+config/
+  model.json
+  enterprise.json
+  customer-support.json
+  extension/
+    enterprise.json
+    customer-support.json
+    enterprise-conference.json
+    customer-support-conference.json
+extension/
+  sample/                     # Default Enterprise and Customer Support dashboard roots
+  dashboard/                  # build_data.py, data.js, app.js, index.html, style.css
+tests/
+  test_pipeline.py
+pytest.ini
+```
 
 The following commands generate, validate, and publish both baseline datasets.
 
@@ -22,7 +46,7 @@ python generate.py --config config/enterprise.json --output generated/enterprise
 python generate.py --config config/customer-support.json --output generated/customer-support
 ```
 
-The supplied profiles each generate 60 users and 600 call attempts. All four profiles model 5–11 January 2026 in Asia/Kolkata. The baseline profiles set a fixed total. The extension profiles derive the same target from their average daily outgoing setting. The seed in each profile makes that run reproducible with the same ordered inputs and generator and Python versions. The shared `config/model.json` supplies category, behavior, compatibility, and packetization rules. Use `--model` to select another rule file.
+Each supplied profile generates 60 users and 600 call attempts over 5–11 January 2026 in Asia/Kolkata. The baseline profiles set a fixed total. The extension profiles derive the same target from their average daily outgoing setting. The seed in each profile makes that run reproducible with the same ordered inputs and generator and Python versions. The shared `config/model.json` supplies category, behavior, compatibility, and packetization rules. Use `--model` to select another rule file.
 
 | CLI option | Effect |
 |---|---|
@@ -50,6 +74,17 @@ The `session_id` is a protocol-independent dataset key. If SIP traces are added,
 
 This prototype generates session metadata. SIP/H.323, RTP/SRTP, packet counts and encryption are modeled. WAV paths are placeholders for later audio generation.
 
+## Additional generation examples
+
+The dashboard instructions below use untraced v1 samples and traced v2 snapshots. To generate traced v1 or untraced v2, use dedicated roots.
+
+```powershell
+python -B generate.py --config config/extension/enterprise.json --output generated/enterprise-v1-traced --media-trace
+python -B generate.py --config config/extension/customer-support.json --output generated/customer-support-v1-traced --media-trace
+python -B generate.py --config config/extension/enterprise-conference.json --output generated/enterprise-conference-untraced
+python -B generate.py --config config/extension/customer-support-conference.json --output generated/customer-support-conference-untraced
+```
+
 ## Published runs
 
 Each generation invocation validates the dataset, stages the files, and publishes a new
@@ -58,7 +93,7 @@ snapshot and records its checksums, scenario ID, seed, generator and schema vers
 the manifest once, then open files under its run ID for a consistent multi-file
 read during concurrent publication. Published snapshots accumulate until archived.
 
-The generator commits the manifest before refreshing the five compatibility exports.
+The generator commits the manifest before refreshing the flat exports.
 If that refresh is interrupted, restore the flat files from the current snapshot
 with the same output path. The repair verifies the snapshot checksums and keeps
 the current run ID.
@@ -70,7 +105,7 @@ python -B generate.py --output extension/sample/customer-support --repair-export
 New exports and dashboard bundles inherit permissions from their publication
 directory on Windows and respect the producer's umask on POSIX.
 
-The four supplied profiles have distinct `scenario_id` values. An output directory with a published manifest belongs to that scenario. Reuse it for later runs of the same scenario or choose a new directory for another scenario. The two dashboard sample paths also check the expected extension ID on first publication. The dashboard builder checks each snapshot’s identity before embedding it. For older manifests, the publisher and builder recover the identity from the checksummed validation report.
+Each output directory belongs to a scenario ID and schema family. The Enterprise v1 and v2 profiles share the Enterprise scenario ID and require separate output directories. The same applies to Customer Support. The dashboard verifies scenario identity and snapshot checksums before embedding either version.
 
 Generator 2.1 uses named random streams for roster construction, arrivals,
 routing, queueing, duration, and media. Repeating a profile with the same input
@@ -82,12 +117,35 @@ checks staffing at the start of ringing. Another call can use the line before
 that reservation if it finishes in time. A call accepted on shift may finish
 after the shift ends.
 
+
+## Conference profiles and v2 exports
+
+The Enterprise conference profile invites additional humans from the hierarchy. Customer Support can admit a supervisor after an agent answers a served offer. Both profiles apply attendance to the completed primary schedule. For the same seed, the exported attempt projection, routed endpoints, queue waits, retries and time-to-answer match the corresponding two-party run.
+
+Generate both conference datasets in dedicated output roots. Include `--media-trace` to measure path delivery and receiver jitter. A full traced run writes several gigabytes, including an immutable snapshot and a flat copy.
+
+```powershell
+python -B generate.py --config config/extension/enterprise-conference.json --output generated/enterprise-conference --media-trace
+python -B generate.py --config config/extension/customer-support-conference.json --output generated/customer-support-conference --media-trace
+```
+
+The `phase2-conference/v2` manifest identifies the authoritative session table and retains the `phase1-18/v1` attempt projection used by the volume and queue charts.
+
+| Additional artifact | Contents |
+|---|---|
+| `sessions_v2.json` | One row per attempt with session kind, answer and MCU switch times, attendance counts and sent packets |
+| `participants.json` | Human and MCU bridge roles, half-open attendance intervals, rejoins and human speech spurts |
+| `media_streams.json` | Directed direct, MCU uplink and MCU downlink segments with codec, network profile, packet counts and optional receiver measurements |
+| `conference_decisions.json` | One decision per eligible attempt with selection, candidate timing, admissions and rejection reasons |
+
+Validation runs at three levels before publication. The **session** checks reconcile the frozen attempt projection, queue parity, answer time, unique and peak human attendance, topology transition and packet totals. **Participant** checks replay line reservations and enforce role, shift, attendance and rejoin constraints. **Stream** checks reconcile segment coverage, compatible codecs and packetization. With tracing enabled they also check RTP progression, mix-minus-self talker identities, receiver counts, loss and jitter. The `configured_vs_observed` section gives denominators, sample sizes and thresholds. The report labels MOS `unavailable (no quality model configured)`.
+
+
 ## Optional directional media traces
 
 Add `--media-trace` to a generation command to publish `media_trace.jsonl`.
 The sidecar emits one JSON object per nominal RTP packet, then a receiver
-summary for each phase and direction. Times are Unix epoch milliseconds.
-Each phase uses a separate simulated stream. The sender clock, payload type,
+summary for each v1 phase and direction or each v2 stream segment. Packet send and arrival times are Unix epoch milliseconds. The sender clock, payload type,
 and frame duration come from `rtp_formats` in the model. Extend that table
 when enabling additional codecs for tracing. Traces can be much larger than
 session exports.
@@ -103,9 +161,11 @@ in the receiver summary and separately as late discards. Receiver summaries deri
 records and summary statistics are synthetic metadata. WAV references remain
 placeholders.
 
-Run `python -B -m unittest discover -s tests -v` for regression checks, including
-a small end-to-end trace. The [extension guide](extension/README.md) contains
-the comparison dashboard build commands.
+Run the release tests from the workspace root. `pytest.ini` sets `testpaths = tests` so discovery stays within the suite.
+
+```powershell
+pytest
+```
 
 ## Comparison dashboard
 
@@ -117,5 +177,43 @@ python -B generate.py --config config/extension/customer-support.json --output e
 python -B extension/dashboard/build_data.py
 python -B extension/dashboard/build_data.py --check
 ```
+
+
+To view the conference runs, build and verify the bundle using the same roots both times.
+
+```powershell
+python -B extension/dashboard/build_data.py --enterprise-root generated/enterprise-conference --customer-support-root generated/customer-support-conference
+python -B extension/dashboard/build_data.py --enterprise-root generated/enterprise-conference --customer-support-root generated/customer-support-conference --check
+Start-Process .\extension\dashboard\index.html
+```
+
+### Verify each dashboard pairing
+
+Use the two v1 sample roots and the traced v2 roots generated above. Each build replaces the local bundle. Run its matching check and reload the page to view the chosen pairing.
+
+```powershell
+# Enterprise v1 / Customer Support v1
+python -B extension/dashboard/build_data.py --enterprise-root extension/sample/enterprise --customer-support-root extension/sample/customer-support
+python -B extension/dashboard/build_data.py --enterprise-root extension/sample/enterprise --customer-support-root extension/sample/customer-support --check
+
+# Enterprise v1 / Customer Support v2
+python -B extension/dashboard/build_data.py --enterprise-root extension/sample/enterprise --customer-support-root generated/customer-support-conference
+python -B extension/dashboard/build_data.py --enterprise-root extension/sample/enterprise --customer-support-root generated/customer-support-conference --check
+
+# Enterprise v2 / Customer Support v1
+python -B extension/dashboard/build_data.py --enterprise-root generated/enterprise-conference --customer-support-root extension/sample/customer-support
+python -B extension/dashboard/build_data.py --enterprise-root generated/enterprise-conference --customer-support-root extension/sample/customer-support --check
+
+# Enterprise v2 / Customer Support v2
+python -B extension/dashboard/build_data.py --enterprise-root generated/enterprise-conference --customer-support-root generated/customer-support-conference
+python -B extension/dashboard/build_data.py --enterprise-root generated/enterprise-conference --customer-support-root generated/customer-support-conference --check
+```
+
+Either flag can be used independently. Omitting a flag selects that slot’s existing `extension/sample/` snapshot. This supports v1/v1, v1/v2, v2/v1 and v2/v2. Running the builder again with no flags restores the default bundle.
+
+**Call attempts** counts each session ID once, including unanswered attempts. Routed endpoint role matches the caller or callee. Participant role matches a human who actually attended, by roster role or session role. **Attendance and media** shows conference size, peak concurrency, meeting timelines, supervisor admissions, receiver QoS and two weighted graphs. Co-attendance uses positive overlap between humans. Media flow uses actual directed stream segments and includes the MCU. The queue clock starts at queue entry and the supervisor delay clock starts at answer.
+
+For v1, the dashboard derives two attendance intervals per answered call from connected media time after subtracting early media. Per-path QoS and speech overlays are unavailable. Untraced v2 provides sent counts and stream durations. Traced v2 adds packet-weighted loss and stream-level terminal jitter percentiles. The builder hashes the trace for integrity and embeds stream summaries. Dense speech intervals use 96 occupancy bins per interval. Packet events stay in the published trace.
+
 
 The builder checks the two extension snapshots before embedding them. `--check` verifies the existing bundle without writing it. Open `extension/dashboard/index.html` directly in a browser on other platforms. Baseline generation publishes to separate output directories. See the [architecture](extension/generator-architecture.md), [schema and validation rules](extension/dataset-validation-specification.md), and [release notes](CHANGELOG.md).

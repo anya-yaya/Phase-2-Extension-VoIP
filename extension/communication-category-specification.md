@@ -71,6 +71,10 @@ Enterprise starts with signaling weights SIP 80 and H.323 20, and media weights 
 
 The category leaves media weights at the scenario baseline. The shared compatibility rules allow RTP or SRTP with SIP and RTP with H.323. Opus is SIP-only. The generator filters by the selected signaling and media combination, then draws from the remaining category-adjusted codec weights. Preflight rejects enabled categories with reachable answered calls that lack a compatible media and codec choice for a reachable signaling protocol. Every attempt has a modeled signaling protocol. Media and codec fields apply to answered calls and can also apply to SIP attempts with early media.
 
+## Category and conference eligibility
+
+Category describes the routed attempt in both export modes. The supplied Enterprise conference profile considers answered `business` and `administrative` attempts. Customer Support considers answered, served queue attempts. A successful overlay sets `session_kind` to `enterprise_meeting` or `support_barge_in` in `sessions_v2.json`. The category, outcome, and attempt count remain those of the primary schedule. Count category frequency from one context row per session ID.
+
 ## Configuration sources
 
 - [Shared category and compatibility rules](../config/model.json)

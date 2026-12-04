@@ -56,6 +56,12 @@ A zero means the relationship label did not occur in that run. Inbound queue att
 2. **Enterprise cross-department and partner calls.** An Engineering user can reach a Finance user through the cross-department pool, or an external partner through the external pool. If only the cross-department, external, and random pools are eligible for a draw, the cross-department probability is 12 ÷ (12 + 10 + 4), about 46.2%. The external probability in that draw is about 38.5%.
 3. **Customer Support team coordination and queue service.** A lead making an ordinary Administrative call can reach an agent from another numbered team through the team pool, since both belong to Support. The community pool instead limits that call to the lead's numbered community. For a queued Support call, a customer's destination comes from staffing and agent availability. If the customer abandons and later redials, the follow-up can reach another agent and still carry the `customer_support` label.
 
+## Additional attendees in v2
+
+The routed pair and its history are fixed before conference admission. The scheduler replays all primary reservations, including queued customers and served-agent wrap-up, then processes eligible answers by answer time and session ID. Enterprise ranks distinct internal invitees by reporting link, department and other internal membership. Proposed attendance must fit the invitee’s shifts and available lines.
+
+On a served Support offer, the agent’s team lead is tried first, then the support manager if eligible. An admitted supervisor can send and receive. If the call is too short or no candidate fits, the pair continues alone. Inspect `conference_decisions.json` for candidate timings and rejection reasons and `participants.json` for actual attendance.
+
 ## Export fields and sources
 
 Use `caller_id` and `callee_id` from the session export to join to the run's user roster. The context export records `relationship`, `prior_pair_calls`, and `parent_session_id`, plus reporting direction and queue fields where applicable. The recorded relationship is the selected or assigned label for the attempt. Other relationships may also apply to the same pair.

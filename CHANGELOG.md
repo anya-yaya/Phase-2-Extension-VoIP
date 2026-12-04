@@ -1,5 +1,14 @@
 # Changelog
 
+## v2.0.0 — Conference support
+
+- Added opt-in MCU conferencing for Enterprise meetings and post-answer Customer Support supervisor barge-in. Both use the frozen primary roster, routing and queue schedule.
+- Added versioned session, participant, stream and admission-decision tables, schema-bound output roots, repair support and staged per-stream RTP reconciliation.
+- Added a mixed-version comparison dashboard with attendance, escalation and receiver QoS panels. The default v1 bundle retains its original wire format.
+- Qualified all four dashboard pairings and repeated both full traced profiles with their supplied seeds. See the [qualification results](extension/dataset-validation-report.md#conference-release-qualification).
+
+The following entries describe the generator lineage. The manifest writer continues to identify itself as generator `2.1`.
+
 ## Generator 2.1
 
 ### Follow-up reliability and dashboard changes

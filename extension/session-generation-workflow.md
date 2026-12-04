@@ -40,7 +40,11 @@ Each attempt has a corresponding context record with `session_id`, `category`, `
 
 The scheduler checks the observation end and verifies line capacity for each endpoint over the full reservation interval before committing state. An ordinary call can use a line before a future queue reservation if it finishes by the reservation's start. A conflict rejects the candidate start. The generator then updates queue state for accepted attempts and appends their session and context to in-memory collections. It increments the caller's local-day outgoing counter and the unordered pair counter, then saves the attempt in history for later selection. Generation raises an error if the completed attempt count differs from the scenario target.
 
-## 5. Validate records and export the dataset
+## 5. Apply the optional conference overlay
+
+After validating the primary schedule, v2 replays its occupied lines and visits eligible answered calls in chronological answer order. Admission draws use stable keys derived from the seed, session, user and purpose. Each eligible attempt gets a decision. Admitted humans add attendance to the existing session ID. The first additional join switches connected media from the direct pair to the MCU through call end. A rejoin starts new stream segments and SSRCs.
+
+## 6. Validate records and export the dataset
 
 The generator validates the assembled datasets before writing files. It checks the target session and context counts, roster role counts, session field order, unique session IDs, matching context IDs, participant references and IPs, timestamps and elapsed duration, and local-day caps and line occupancy. It also checks that protocol, codec, encryption, and packet counts agree, early media fits its window, answered calls have connected media and a WAV reference, parent links refer to earlier attempts with the expected endpoints, and queue timing and disposition are consistent.
 
@@ -54,9 +58,9 @@ The generator validates the assembled datasets before writing files. It checks t
 | `manifest.json` | Scenario and run identity, build metadata, and output checksums. |
 | `media_trace.jsonl` | Optional per-direction RTP events and receiver statistics with `--media-trace`. |
 
-Publication stages the five exports and optional `media_trace.jsonl`, creates a checksummed snapshot in `runs/<run_id>/`, and commits the root `manifest.json` under a lock before refreshing the flat files. Use the manifest-selected snapshot for multi-file reads. Each established destination belongs to its scenario. If an interrupted refresh leaves flat files incomplete, use `python -B generate.py --output <directory> --repair-exports`. Repair verifies the existing snapshot and restores its flat files without publishing a new run.
+V2 also stages the authoritative session, participant, stream and decision tables. Publication stages all schema-required exports and optional `media_trace.jsonl`, creates a checksummed snapshot in `runs/<run_id>/`, and commits the root `manifest.json` under a lock before refreshing the flat files. Use the manifest-selected snapshot for multi-file reads. Each established destination belongs to its scenario and schema family. If an interrupted refresh leaves flat files incomplete, use `python -B generate.py --output <directory> --repair-exports`. Repair verifies the existing snapshot and restores its flat files without publishing a new run.
 
-The session schema has these 18 fields in export order.
+The attempt projection shared by both modes has these 18 fields in export order.
 
 ```text
 session_id,caller_id,callee_id,caller_ip,callee_ip,start_time,end_time,

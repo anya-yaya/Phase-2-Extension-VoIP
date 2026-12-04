@@ -8,6 +8,8 @@ The dataset generator reads a **scenario profile** and a **shared model**, both 
 |---|---|
 | [Enterprise profile](../config/extension/enterprise.json) | Models a department hierarchy and partner calls. Uses seed 142. |
 | [Customer Support profile](../config/extension/customer-support.json) | Models support teams, shifts, and an inbound queue. Uses seed 183. |
+| [Enterprise conference profile](../config/extension/enterprise-conference.json) | Adds MCU meetings to the Enterprise primary schedule, seed 142. |
+| [Customer Support conference profile](../config/extension/customer-support-conference.json) | Adds supervisor barge-in to the Support primary schedule, seed 183. |
 | [Shared model](../config/model.json) | Supplies the default rules for both profiles. |
 | [Generator](../generate.py) | Loads and validates the configuration and writes the dataset. |
 
@@ -79,13 +81,28 @@ These maps and the relationship map require recognized keys, finite nonnegative 
 |---|---|
 | `hierarchy` | Finite nonnegative multipliers `direct`, `upward`, `senior_peer`, and `cross_branch` used in ordinary callee selection. Enables Enterprise reporting assignments and requires one CEO and one manager per modeled department. |
 | `queue` | `staffing` maps hour keys from 08 to 21 to positive integer staffing counts. `patience_median_seconds`, `patience_sigma`, `service_target_seconds`, and `redial_window_minutes` must be positive. `wrap_up_seconds` must be nonnegative. `redial_probability` is a probability. Requires one manager and at least one team lead, support agent, and customer. |
-| `duration_model` | Object with `kind` and distribution parameters. `lomax` uses positive `shape` and `scale_seconds`. `lognormal` uses positive `median_seconds` and nonnegative log-scale `sigma`. Parameters must be finite. The generator tries up to 200 lognormal draws to obtain a value inside the category range and fails if none fit. With this block omitted, the generator draws whole seconds uniformly from the category bounds. |
+| `duration_model` | Object with `kind` and distribution parameters. `lomax` uses positive `shape` and `scale_seconds`. `lognormal` uses positive `median_seconds` and nonnegative log-scale `sigma`. Parameters must be finite. The generator tries up to 200 lognormal draws to obtain a value inside the category range and falls back to a conditional quantile draw if those attempts miss. With this block omitted, the generator draws whole seconds uniformly from the category bounds. |
 | `early_media` | `ringback_probability`, `queue_announcement_probability`, and positive integer `max_duration_ms`. Enables modeled SIP early media within ringing or queue wait. |
 | `graph_review_ranges` | Optional graph metric bounds, including nested named community and degree-bin bounds. Used for report review rather than session generation. See the [extension guide](README.md#reviewing-statistical-distributions) for metrics and allowed ranges. |
 
 ### Optional packet trace configuration
 
 With `--media-trace`, the scenario may supply `trace_network`. Accepted fields are `delay_ms` (25), `jitter_ms` (0), `playout_delay_ms` (100), `burst_start_probability` (0), and `burst_end_probability` (1). Timing values must be finite and between 0 and 3,600,000 milliseconds. Probabilities must be between 0 and 1. The trace writer rejects unknown fields and checks that delay plus jitter fits the unsigned 32-bit RTP tick range at each used clock rate.
+
+## Conference settings
+
+Omitting `conference` or setting `enabled` to false selects v1. Both supplied conference profiles set `conference.enabled` to true and inherit the effective defaults below. Preflight checks the topology, probabilities, ordered integer ranges, role weights, compatible RTP formats and network profile references.
+
+| Key under `conference` | Default and meaning |
+|---|---|
+| `topology`, `min_attendance_ms` | `audio_mcu`, 1,000 ms minimum per additional attendance interval |
+| `enterprise.eligible_categories`, `selection_probability`, `human_count_range` (under `enterprise`) | Business and administrative answers, 0.15 selection probability, 3–6 requested humans including the routed pair |
+| `enterprise.invitee_weights` | Reporting line 4, same department 2, other internal 1 |
+| `enterprise.late_join_probability`, `early_leave_probability`, `rejoin_probability` | 0.30, 0.20 and 0.10. Join and departure offsets default to 5–30 s, rejoin gaps to 2–10 s. Range fields are in ms. |
+| `support.selection_probability`, `support.join_after_answer_ms_range`, `support.supervisor_roles` | 0.10, [5000, 30000], team lead then support manager |
+| `speech.talk_ms_range`, `speech.silence_ms_range` | [400, 2400] and [300, 1800] |
+| `media.codec_weights_by_role`, `media.network_profiles`, `media.network_profile_by_role` | Optional roster-role codec weights, named impairment profiles, and per-role uplink/downlink profile IDs. Unassigned paths use `default`. |
+| `quality.mos_model_id` | Null. The current implementation supports no MOS model. |
 
 ## Shared model
 

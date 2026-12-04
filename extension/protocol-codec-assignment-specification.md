@@ -73,7 +73,7 @@ For example, Enterprise Business has an effective H.323 probability of **24.53%*
 
 ## Directional traces and receiver statistics
 
-With `--media-trace`, [the trace writer](../voip/trace.py) emits JSON Lines for each session with media. Each event carries `schema_version` (1), `run_id`, `session_id`, `phase`, and `direction`. Early media travels from callee to caller. Connected media yields two streams. Each stream has a modeled SSRC and independent initial sequence number and RTP timestamp.
+For `phase1-18/v1` with `--media-trace`, [the trace writer](../voip/trace.py) emits JSON Lines for each session with media. Each event carries `schema_version` (1), `run_id`, `session_id`, `phase`, and `direction`. Early media travels from callee to caller. Connected media yields two streams. Each stream has a modeled SSRC and independent initial sequence number and RTP timestamp.
 
 | Event kind | Fields and interpretation |
 |---|---|
@@ -81,6 +81,12 @@ With `--media-trace`, [the trace writer](../voip/trace.py) emits JSON Lines for 
 | `receiver_summary` | `ssrc`, `sent`, `received`, `network_lost`, `reordered`, and `late_discarded`. The four RTCP-style fields are `rtcp_extended_highest_sequence`, `rtcp_cumulative_lost`, `rtcp_fraction_lost` (units of 1/256), and `rtcp_jitter_ticks` (RTP clock ticks). They are null when no packet arrives. A stream with 100% simulated loss still reports its sent count and total network losses. |
 
 A two-state loss model transitions once per packet. Received packets get a fixed delay plus uniform variation, rounded to milliseconds and clamped at zero. Arrival after the playout deadline counts as a late discard and still contributes to receiver statistics. Jitter uses successive transit-time differences in arrival order. Network loss counts every dropped packet. RTCP-style loss counts missing packets between the lowest and highest extended sequence positions received over one reporting interval. This span can exclude drops before the first received sequence or after the last. Divide `rtcp_jitter_ticks` by the stream's `clock_hz` to obtain seconds. Packets that arrive out of order still count toward that span. These are modeled metadata events. There are no wire packets, audio payloads, or RTCP control messages.
+
+## MCU stream segments and trace version 2
+
+Early media stays direct. Connected media uses the original pair until `mcu_start_time`. From that instant, each active human has an uplink to the bridge and a downlink carrying a mix that excludes the receiver’s own speech. Codec negotiation respects signaling, media compatibility and per-role codec weights. Uplink and downlink network profiles can differ. A rejoin creates new stream IDs and SSRCs. Each segment contributes `floor(segment_duration_ms / ptime_ms)` sent packets.
+
+V2 events carry integer `schema_version=2`, `run_id`, `session_id` and `stream_id`. Join to `media_streams.json` for path kind, phase, sender and receiver. RTP events include the active `talker_participant_ids`. Before publication the validator checks sequence and timestamp progression with wraparound, send times, mix membership and receiver counters. Received plus network-lost equals sent. Terminal jitter in ms is `receiver_jitter_ticks * 1000 / clock_hz`; a receiver with no arrivals has null jitter. Untraced streams retain sent counts and null receiver measurements. MOS is reported as `unavailable (no quality model configured)`.
 
 ## Configuration sources
 

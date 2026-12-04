@@ -6,7 +6,7 @@ const week = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const durationBins = ["<30 s", "30–59 s", "1–1.9 min", "2–3.9 min", "4–7.9 min", "8+ min"];
 const frequencyBins = ["0", "1–4", "5–9", "10–19", "20–39", "40+"];
 const outcomeOrder = ["answered", "busy", "no_answer", "rejected", "failed", "canceled"];
-const filters = ["scenario", "category", "outcome", "role"];
+const filters = ["scenario", "category", "outcome", "role", "participant"];
 const networkThresholds = new Map();
 const byId = (id) => document.getElementById(id);
 const title = (value) => value.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
@@ -19,6 +19,16 @@ const median = (values) => {
   return (ordered[middle] + ordered[Math.ceil(ordered.length / 2) - 1]) / 2;
 };
 
+function legacyMeeting(row, detail) {
+  const end = row.duration_ms;
+  const answer = row.call_outcome === "answered"
+    ? end - row.media_duration_ms + Number(detail.early_media_duration_ms || 0) : null;
+  const lanes = answer === null ? [] : ["caller", "callee"].map(role =>
+    ({ user: row[role + "_id"], role, spans: [{ start: answer, end }] }));
+  return { kind: "two_party", end, answer, mcu: null, unique: lanes.length, peak: lanes.length,
+    lanes, paths: [], decision: null };
+}
+
 for (const [index, scenario] of datasets.entries()) {
   scenario.color = colors[index];
   scenario.index = new Map(scenario.users.map((user) => [user.user_id, user]));
@@ -29,7 +39,9 @@ for (const [index, scenario] of datasets.entries()) {
   scenario.rows = scenario.sessions.map((row) => {
     const local = Object.fromEntries(formatter.formatToParts(new Date(row.start_time))
       .map((part) => [part.type, part.value]));
-    return { ...row, ...context.get(row.session_id), hour: Number(local.hour), weekday: local.weekday,
+    const detail = context.get(row.session_id);
+    const meeting = scenario.meetings?.[row.session_id] ?? legacyMeeting(row, detail);
+    return { ...row, ...detail, meeting, hour: Number(local.hour), weekday: local.weekday,
       caller: scenario.index.get(row.caller_id), callee: scenario.index.get(row.callee_id) };
   });
 }
@@ -41,6 +53,15 @@ const options = {
 };
 for (const [name, values] of Object.entries(options)) {
   for (const value of values) byId(name).add(new Option(title(value), value));
+}
+const attending = datasets.flatMap(d => d.rows.flatMap(r => r.meeting.lanes.filter(l => l.user !== null)
+  .map(l => ({ session: l.role, roster: d.index.get(l.user).role }))));
+for (const kind of ["session", "roster"]) {
+  const group = document.createElement("optgroup");
+  group.label = title(kind) + " role";
+  for (const role of [...new Set(attending.map(p => p[kind]))].sort())
+    group.append(new Option(title(role), kind + "/" + role));
+  byId("participant").append(group);
 }
 
 const tooltip = document.createElement("div");
@@ -54,7 +75,9 @@ function activeData() {
     .map((dataset) => ({ ...dataset, filtered: dataset.rows.filter((row) =>
       (choices.category === "all" || row.category === choices.category)
       && (choices.outcome === "all" || row.call_outcome === choices.outcome)
-      && (choices.role === "all" || [row.caller.role, row.callee.role].includes(choices.role))) }));
+      && (choices.role === "all" || [row.caller.role, row.callee.role].includes(choices.role))
+      && (choices.participant === "all" || row.meeting.lanes.some(l => l.user !== null && (
+        "session/" + l.role === choices.participant || "roster/" + dataset.index.get(l.user).role === choices.participant)))) }));
 }
 
 function metrics(dataset) {
@@ -314,6 +337,313 @@ const charts = [
   ["queue", "Support queue outcomes", ["Served", "Abandoned"]],
 ];
 
+
+const mediaChoices = new Map();
+const format = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+const display = value => value == null ? "Unavailable" : format.format(value);
+const sec = ms => display(ms / 1000) + " s";
+
+function element(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+function section(name, note, wide = false) {
+  const box = element("article", undefined, "panel analysis" + (wide ? " wide" : ""));
+  box.append(element("h2", name), element("p", note, "hint"));
+  byId("media-view").append(box);
+  return box;
+}
+
+function selector(parent, key, label, entries) {
+  const field = element("label", label);
+  const select = element("select");
+  select.id = "media-" + key;
+  for (const [value, name] of entries) select.add(new Option(name, value));
+  if (entries.some(([value]) => value === mediaChoices.get(key))) select.value = mediaChoices.get(key);
+  select.addEventListener("change", () => {
+    mediaChoices.set(key, select.value);
+    renderMedia(activeData());
+    byId(select.id)?.focus();
+  });
+  field.append(select);
+  parent.append(field);
+  return select.value;
+}
+
+function tableOf(parent, columns, rows) {
+  const wrap = element("div", undefined, "table-scroll");
+  const table = element("table");
+  const header = table.createTHead().insertRow();
+  for (const name of columns) {
+    const th = element("th", name);
+    th.scope = "col";
+    header.append(th);
+  }
+  const body = table.createTBody();
+  for (const values of rows) {
+    const tr = body.insertRow();
+    for (const value of values) tr.insertCell().textContent = value;
+  }
+  wrap.append(table);
+  parent.append(wrap);
+}
+
+function percentile(values, p) {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a,b) => a-b);
+  const pos = (sorted.length-1)*p;
+  return sorted[Math.floor(pos)] + (pos % 1)*(sorted[Math.ceil(pos)]-sorted[Math.floor(pos)]);
+}
+
+function conferenceAttendance(current) {
+  const box = section("Conference size", "Distinct admitted humans per realized conference. Each bar counts conferences of that size.");
+  const peaks = section("Peak concurrent attendees", "Humans per realized conference. The peak counts simultaneous attendance across half-open intervals.");
+  const rows = [];
+  const series = current.map(d => {
+    const counts = new Map();
+    for (const r of d.filtered.filter(r => r.meeting.mcu !== null)) {
+      increment(counts, r.meeting.unique);
+      rows.push([d.name, r.session_id, r.meeting.unique, r.meeting.peak]);
+    }
+    return {d, counts};
+  });
+  const max = Math.max(1, ...series.flatMap(s => [...s.counts.values()]));
+  for (const {d,counts} of series) {
+    box.append(element("h3", d.name));
+    if (!counts.size) box.append(element("p", "No realized conferences in this selection.", "hint"));
+    for (const [n, count] of [...counts].sort((a,b) => a[0]-b[0])) {
+      const line = element("div", undefined, "hist-row");
+      const bar = element("span", undefined, "hist-bar");
+      bar.style.width = (count / max * 100) + "%";
+      bar.style.background = d.color;
+      const track = element("span");
+      track.append(bar);
+      line.append(element("span", n + " humans"), track, element("strong", String(count)));
+      box.append(line);
+    }
+  }
+  if (rows.length) tableOf(peaks, ["Scenario", "Conference attempt", "Unique humans", "Peak humans"], rows);
+  else peaks.append(element("p", "No realized conferences in this selection."));
+}
+
+function meetingTimeline(current) {
+  const box = section("Join, leave, and speech timeline", "Seconds from attempt start. Pale bands show attendance and dark overlays show speech. Gaps show absence.", true);
+  const choices = current.flatMap(d => d.filtered.filter(r => r.meeting.answer !== null).map(r =>
+    ({ id: d.id + "/" + r.session_id, d, r }))).sort((a,b) =>
+      Number(b.r.meeting.mcu !== null) - Number(a.r.meeting.mcu !== null));
+  if (!choices.length) { box.append(element("p", "No answered sessions in this selection.")); return; }
+  const controls = element("div", undefined, "controls");
+  box.append(controls);
+  const id = selector(controls, "meeting", "Meeting or answered call", choices.map(c =>
+    [c.id, c.d.name + " · " + c.r.session_id + " · " + title(c.r.meeting.kind)]));
+  const {r, d} = choices.find(c => c.id === id);
+  const m = r.meeting;
+  const markers = [["Answer", m.answer], ["MCU", m.mcu], ["End", m.end]].filter(([,t]) => t !== null);
+  box.append(element("p", markers.map(([name,t]) => name + " " + sec(t)).join("   ·   "), "marker-key"));
+  const position = (node, start, end, duration) => {
+    node.style.left = (100*start/duration) + "%";
+    node.style.width = (100*(end-start)/duration) + "%";
+  };
+  for (const lane of m.lanes) {
+    const line = element("div", undefined, "timeline-row");
+    const track = element("div", undefined, "timeline-track");
+    for (const s of lane.spans) {
+      const band = element("span", undefined, lane.user === null ? "attendance bridge" : "attendance");
+      position(band, s.start, s.end, m.end);
+      band.title = "Present " + sec(s.start) + " – " + sec(s.end);
+      track.append(band);
+      const overlay = (a,b,opacity,description) => {
+        const patch = element("i", undefined, "speech");
+        position(patch, a,b,m.end);
+        patch.style.opacity = opacity;
+        patch.title = description + " · " + sec(a) + " – " + sec(b);
+        track.append(patch);
+      };
+      for (const [a,b] of s.talk || []) overlay(a,b,1,"Speech");
+      if (s.density) s.density.forEach((v,i) => {
+        const width = (s.end-s.start)/s.density.length;
+        if (v) overlay(s.start+i*width,s.start+(i+1)*width,v/100,v+"% speech");
+      });
+    }
+    for (const [label,t] of markers) {
+      const mark = element("span", undefined, "time-mark");
+      mark.style.left = (t/m.end*100) + "%";
+      mark.title = label + " " + sec(t);
+      track.append(mark);
+    }
+    line.append(element("span", lane.user === null ? "MCU_BRIDGE" : lane.user + " · " + title(lane.role)), track);
+    box.append(line);
+  }
+  if (!d.schema_version) box.append(element("p", "Speech timing is unavailable in v1.", "hint"));
+  else if (m.lanes.some(l => l.spans.some(s => s.density)))
+    box.append(element("p", "Dense speech overlays show the percentage of each time bin spent speaking.", "hint"));
+}
+
+function escalationPanel(current) {
+  const box = section("Supervisor escalations", "Eligibility counts answered, served queue offers. Admission share uses all eligible offers. Join delay starts at answer. Queue time-to-answer starts at queue entry.");
+  const d = current.find(s => s.id === "customer-support");
+  if (!d) { box.append(element("p","Select Customer Support to view supervisor escalations.")); return; }
+  const offers = d.filtered.filter(r => r.queue_status === "served" && r.call_outcome === "answered");
+  const admitted = offers.filter(r => r.meeting.kind === "support_barge_in");
+  const delays = admitted.map(r => (r.meeting.mcu-r.meeting.answer)/1000);
+  const tta = offers.map(r => (Number(r.queue_wait_ms)+r.ring_duration_ms)/1000);
+  const results = [["Eligible served offers", offers.length], ["Median queue time-to-answer (s)", display(percentile(tta,.5))]];
+  if (d.schema_version) results.push(
+    ["Selected offers", offers.filter(r => r.meeting.decision && r.meeting.decision !== "not_selected").length],
+    ["Admitted offers", admitted.length],
+    ["Insufficient time", offers.filter(r => r.meeting.decision === "insufficient_time").length],
+    ["No available candidate", offers.filter(r => r.meeting.decision === "no_available_candidate").length],
+    ["Admitted / eligible (%)", display(offers.length ? 100*admitted.length/offers.length : null)],
+    ["Median supervisor join delay (s)", display(percentile(delays,.5))],
+    ["P90 supervisor join delay (s)", display(percentile(delays,.9))]);
+  else box.append(element("p","Escalation decisions are unavailable in v1.", "hint"));
+  tableOf(box,["Customer Support","Value"],results);
+}
+
+function receiverPanel(current) {
+  const box = section("Receiver QoS", "Loss is lost packets divided by sent packets. Jitter is terminal receiver jitter in ms, with one observation per stream that received packets.", true);
+  const controls = element("div", undefined, "controls");
+  box.append(controls);
+  const sources = current.map(d => ({d, paths:d.filtered.flatMap(r => r.meeting.paths)}));
+  const selected = {};
+  const receivers = sources.flatMap(({d,paths}) => [...new Set(paths.map(p => p.receiver))].sort()
+    .map(id => [d.id + "/" + id, d.name + " · " + id]));
+  const receiver = selector(controls, "receiver", "Receiver", [["","All"], ...receivers]);
+  for (const [key,label] of [["kind","Path kind"],["codec","Codec"],["network","Network profile"]]) {
+    const levels = [...new Set(sources.flatMap(s => s.paths.map(p => p[key])))].sort();
+    selected[key] = selector(controls, key, label, [["","All"], ...levels.map(v => [v,v])]);
+  }
+  const rows = [];
+  for (const {d,paths} of sources) {
+    const matches = paths.filter(p => (!receiver || receiver === d.id + "/" + p.receiver)
+      && Object.entries(selected).every(([k,v]) => !v || v === p[k]));
+    const sum = key => matches.reduce((a,p) => a+p[key],0);
+    const jitter = matches.map(p => p.jitter).filter(x => x != null);
+    const sent = sum("sent");
+    rows.push([d.name, ...[matches.length,sent].map(v => display(d.schema_version ? v : null)),
+      ...["received","lost","late"].map(k => display(d.traced ? sum(k) : null)),
+      display(d.traced && sent ? sum("lost")*100/sent : null),
+      display(percentile(jitter,.5)),display(percentile(jitter,.9))]);
+  }
+  tableOf(box,["Scenario","Streams","Sent","Received","Lost","Late discards","Loss (%)","Median jitter (ms)","P90 jitter (ms)"],rows);
+  box.append(element("p","MOS unavailable (no quality model configured).", "hint"));
+}
+
+
+function overlapSeconds(a,b) {
+  let i = 0, j = 0, ms = 0;
+  while (i < a.length && j < b.length) {
+    ms += Math.max(0, Math.min(a[i].end,b[j].end)-Math.max(a[i].start,b[j].start));
+    if (a[i].end < b[j].end) i++; else j++;
+  }
+  return ms/1000;
+}
+
+function graphEdges(dataset, flow, unit) {
+  const edges = new Map();
+  function add(a,b,weight) {
+    if (!weight) return;
+    const key = JSON.stringify([a,b]);
+    if (!edges.has(key)) edges.set(key,{a,b,weight:0});
+    edges.get(key).weight += weight;
+  }
+  for (const row of dataset.filtered) {
+    const m = row.meeting;
+    if (flow) {
+      m.paths.forEach(p => add(p.sender,p.receiver,unit === "packets" ? p.sent : p.ms/1000));
+    } else {
+      if (unit === "conferences" && m.mcu === null) continue;
+      const lanes = m.lanes.filter(l => l.user !== null).sort((a,b) => a.user.localeCompare(b.user));
+      for (let i=0; i<lanes.length; i++) for (let j=i+1; j<lanes.length; j++) {
+        const seconds = overlapSeconds(lanes[i].spans,lanes[j].spans);
+        if (seconds) add(lanes[i].user,lanes[j].user,unit === "conferences" ? 1 : seconds);
+      }
+    }
+  }
+  return [...edges.values()].sort((a,b) => b.weight-a.weight);
+}
+
+function graphPanel(current, flow) {
+  const box = section(flow ? "Media-flow graph" : "Co-attendance graph", flow
+    ? "Directed edges connect senders to receivers. MCU_BRIDGE groups the mixer across calls in each scenario."
+    : "Undirected edges connect humans with positive overlapping attendance. Each shared conference counts once per pair.");
+  const controls = element("div", undefined, "controls");
+  box.append(controls);
+  const unit = selector(controls,flow ? "flow-unit" : "attendance-unit","Edge weight",
+    flow ? [["packets","Sent packets"],["seconds","Active stream seconds"]]
+         : [["seconds","Overlapping attendance seconds"],["conferences","Shared conferences"]]);
+  for (const d of current) {
+    box.append(element("h3", d.name));
+    const edges = graphEdges(d,flow,unit);
+    if (!edges.length) {
+      box.append(element("p",flow && !d.schema_version ? "Stream paths are unavailable in v1." : "No edges match these filters.", "hint"));
+      continue;
+    }
+    const ids = [...new Set(edges.flatMap(e => [e.a,e.b]))].sort();
+    const points = new Map(ids.map((id,i) => {
+      const angle = 2*Math.PI*i/ids.length-Math.PI/2;
+      return [id, id === "MCU_BRIDGE" ? [300,154] : [300+221*Math.cos(angle),154+114*Math.sin(angle)]];
+    }));
+    const canvas = element("canvas");
+    canvas.width = 1200; canvas.height = 620;
+    canvas.setAttribute("role","img");
+    canvas.setAttribute("aria-label",d.name + ", " + ids.length + " nodes and " + edges.length + " weighted edges. Edge weights follow in the table.");
+    box.append(canvas);
+    const ctx = canvas.getContext("2d");
+    ctx.scale(2,2);
+    const maximum = edges[0].weight;
+    for (const {a,b,weight} of [...edges].reverse()) {
+      const [ax,ay] = points.get(a), [bx,by] = points.get(b);
+      const length = Math.hypot(bx-ax,by-ay);
+      const ux = (bx-ax)/length, uy = (by-ay)/length;
+      const lateral = flow ? 2.5 : 0;
+      const x = bx-ux*7-uy*lateral, y = by-uy*7+ux*lateral;
+      ctx.beginPath(); ctx.moveTo(ax-uy*lateral,ay+ux*lateral); ctx.lineTo(x,y);
+      ctx.lineWidth = .5+3.5*weight/maximum;
+      ctx.strokeStyle = "#74899b"; ctx.stroke();
+      if (flow) {
+        ctx.beginPath(); ctx.moveTo(x,y); ctx.lineTo(x-ux*7+uy*3,y-uy*7-ux*3);
+        ctx.lineTo(x-ux*7-uy*3,y-uy*7+ux*3); ctx.closePath(); ctx.fillStyle="#405d70"; ctx.fill();
+      }
+    }
+    for (const [id,[x,y]] of points) {
+      ctx.fillStyle = id === "MCU_BRIDGE" ? "#17263a" : d.color;
+      ctx.beginPath(); ctx.arc(x,y,id === "MCU_BRIDGE" ? 7 : 4,0,2*Math.PI); ctx.fill();
+      if (ids.length <= 10 || id === "MCU_BRIDGE") ctx.fillText(id,x+6,y-6);
+    }
+    hover(canvas,600,310,(x,y) => [...points].find(([,p]) => Math.hypot(x-p[0],y-p[1]) < 9)?.[0]);
+    const detail = element("details");
+    detail.append(element("summary",edges.length + " edges · " + unit));
+    tableOf(detail,[flow ? "Sender" : "Human A",flow ? "Receiver" : "Human B",title(unit)],
+      edges.map(e => [e.a,e.b,display(e.weight)]));
+    box.append(detail);
+  }
+}
+
+function renderMedia(current) {
+  byId("media-view").replaceChildren();
+  conferenceAttendance(current);
+  meetingTimeline(current);
+  escalationPanel(current);
+  receiverPanel(current);
+  graphPanel(current,false);
+  graphPanel(current,true);
+}
+
+function selectView(media) {
+  byId("attempt-view").hidden = media;
+  byId("media-view").hidden = !media;
+  byId("show-attempts").setAttribute("aria-pressed", String(!media));
+  byId("show-media").setAttribute("aria-pressed", String(media));
+  tooltip.hidden = true;
+  if (media) renderMedia(activeData());
+}
+byId("show-attempts").addEventListener("click", () => selectView(false));
+byId("show-media").addEventListener("click", () => selectView(true));
+
 function render() {
   tooltip.hidden = true;
   const current = activeData().map((item) => ({ ...item, stats: metrics(item) }));
@@ -336,6 +666,7 @@ function render() {
     if (config[0] !== "queue" || current.some((item) => item.id === "customer-support")) drawBars(current, config);
   }
   current.forEach(drawNetwork);
+  if (!byId("media-view").hidden) renderMedia(current);
 }
 
 filters.forEach((filter) => byId(filter).addEventListener("change", render));

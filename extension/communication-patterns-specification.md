@@ -65,7 +65,7 @@ Both extension scenarios schedule calls in `Asia/Kolkata`. Opening windows inclu
 | Burst communication events | A concentration of calls in a short interval. In Enterprise, a sampled 10:00 or 15:00 hour has a 65% chance of placing the attempt from 5:00 through 10:59 minutes past the hour. Customer Support uses uniform within-hour placement and labels peak-hour queue attempts burst, except linked redials. |
 | Periodic communication events | Activity concentrated around recurring times. Both profiles configure the 09:00 and 16:00 hours as periodic. In Enterprise, sampled starts in those hours have a 65% chance of falling in the first two minutes after minute 0, 15, 30, or 45. The generator has no fixed recurring schedule for specific participants or pairs. |
 | Response-call behaviour | An earlier answered ordinary call can trigger a return with caller and callee reversed. Both profiles use `return_probability: 0.22` for a qualifying history candidate. The earlier call must have ended, its start must be within the previous hour, and the participants and category must satisfy the return eligibility checks. |
-| Escalation behaviour | An ordinary busy, no-answer, or failed call can trigger a linked retry with the same endpoints. Both profiles use `retry_probability: 0.35` for a qualifying history candidate and the same one-hour start-time window. Customer Support can redial after abandonment with `redial_probability: 0.5` within 90 minutes and may reach a different agent. Repeated ordinary retry chains and escalation to a supervisor are outside the model. |
+| Escalation behaviour | An ordinary busy, no-answer, or failed call can trigger a linked retry with the same endpoints. Both profiles use `retry_probability: 0.35` for a qualifying history candidate and the same one-hour start-time window. Customer Support can redial after abandonment with `redial_probability: 0.5` within 90 minutes and may reach a different agent. Ordinary retries use the primary history rules. In v2 a supervisor can join a served queue call after answer under the same session ID. |
 
 For ordinary pattern selection, burst and periodic weights receive ×4 during their respective configured hours and ×0.35 outside them. The assigned pattern and the start-time placement are separate. Ordinary follow-up selection examines up to 40 recent attempts and skips attempts already linked to a parent or already used as a parent. Follow-ups record the previous attempt in `parent_session_id`.
 
@@ -100,6 +100,10 @@ Queued Support calls use agent availability and sampled caller patience. An agen
 ## Measuring behaviour in the exports
 
 Join sessions and context by `session_id` within each run. Use local start times for hour and day distributions, group attempts by both endpoint IDs without regard to direction for pair frequencies, and use `parent_session_id` to identify linked returns and retries. A timestamp histogram measures clustering among accepted attempts. The scheduler processes spare candidates when earlier arrivals leave a shortfall and rejects attempts that conflict with an existing line reservation. A count of pattern labels measures assigned behaviour. Queue status and parent links can distinguish abandonment and redials from ordinary retries.
+
+## Attendance and speech patterns
+
+In a realized Enterprise meeting, an additional human can arrive late, depart early and rejoin once. Follow the same `participant_id` across its attendance intervals. Human speech alternates with silence independently on the session timeline, allowing concurrent talkers. From the first additional human’s join until call end, the bridge sends one mixed downlink per active receiver, excluding that receiver’s own speech. These intervals describe activity within the existing attempt.
 
 ## Configuration sources
 

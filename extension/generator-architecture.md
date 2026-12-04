@@ -19,10 +19,15 @@ flowchart TD
     RECORD --> VALIDATE["Validate the completed roster, sessions, and context"]
     USERS --> VALIDATE
     VALIDATE --> REPORT["Compute run diagnostics"]
-    REPORT --> EXPORT["Publish verified run snapshot and refresh flat exports"]
+    REPORT --> MODE{"Conference enabled?"}
+    MODE -->|"v2"| OVERLAY["Replay primary calendar and admit attendees"]
+    OVERLAY --> MCU["Build attendance, speech and direct or MCU stream segments"]
+    MCU --> GATE["Validate sessions, participants and streams"]
+    MODE -->|"v1"| GATE
+    GATE --> EXPORT["Publish verified run snapshot and refresh flat exports"]
     DEST["Output directory"] --> EXPORT
-    EXPORT -. "Exports written to extension sample paths" .-> DASH["Validate and embed extension snapshots"]
-    RECORD -. "Optional directional streams" .-> TRACE["Trace writer during publication"]
+    EXPORT -. "Verified v1 or v2 snapshots" .-> DASH["Validate and embed extension snapshots"]
+    GATE -. "Optional trace" .-> TRACE["Stage packets and reconcile receiver statistics"]
     TRACE --> EXPORT
 ```
 
@@ -40,8 +45,8 @@ The CLI in [voip/cli.py](../voip/cli.py) orchestrates the stages. [Configuration
 | Session and context builder | Selected participants, category, pattern, and applicable parent or queue information. | Assigns signaling, outcome, and compatible media and codec. Calculates end time, durations, and packet counts. Stores a placeholder WAV path for answered attempts and a matching context row. |
 | Run state | Previously generated attempts and queue service results. | Tracks caller usage by local day, unordered pair counts, prior attempts, and customer and agent availability. Later attempts read this state to enforce caps, weight repeat pairs, link follow-ups, and assign queue calls. |
 | Dataset validator | Completed roster, session records, matching context, and configuration. | Checks target row counts and roster role counts, then validates identifiers, roster IPs, elapsed time, media and packets, parent links, line reservations, queue timing, and role-specific caps. An error stops the run before export. |
-| Diagnostics and exporter | Validated datasets, recorded selection probabilities, and `--output` directory. | Computes distribution diagnostics, network measures, optional review bounds, and workload results. Community pair agreement and density denominators use grouped counts without enumerating roster pairs. Writes the roster, sessions, context, and validation report. Statistical or network flags are reported for review. |
-| Optional dashboard data builder | Extension sample rosters, session JSON, context CSV, and the published manifests containing peak hours and time zone. | Verifies the fixed `extension/sample/` slots by identity, schema version, checksums, and record joins, then writes `extension/dashboard/data.js` for the local dashboard. |
+| Diagnostics and exporter | Validated datasets, recorded selection probabilities, and `--output` directory. | Computes distribution diagnostics, network measures, optional review bounds, and workload results. Community pair agreement and density denominators use grouped counts without enumerating roster pairs. Writes the roster, sessions, context, and validation report. Sampler and graph flags are descriptive. A failed configured-versus-observed threshold blocks publication. |
+| Optional dashboard data builder | Extension sample rosters, session JSON, context CSV, and the published manifests containing peak hours and time zone. | Verifies the default sample roots or either CLI-selected scenario root by identity, schema version, checksums, and record joins, then writes `extension/dashboard/data.js` for the local dashboard. |
 
 The per-attempt feedback loop runs inside the generation step. An attempt can consume a caller's daily allowance, increase a pair's selection weight, become a parent for a return or retry, or change when a queue agent is available. Validation and export run after the full dataset is built.
 
@@ -50,6 +55,8 @@ The per-attempt feedback loop runs inside the generation step. An attempt can co
 | Interface | Files or parameters |
 |---|---|
 | Scenario input | Baseline profiles in `config/` or [Enterprise](../config/extension/enterprise.json) and [Customer Support](../config/extension/customer-support.json) extension profiles |
+| Conference profiles | `config/extension/enterprise-conference.json` and `config/extension/customer-support-conference.json` select `audio_mcu/v1` |
+| Authoritative v2 data | `sessions_v2.json`, `participants.json`, `media_streams.json` and `conference_decisions.json` alongside the legacy attempt projection |
 | Shared rules | [Default model](../config/model.json) or a replacement selected with `--model` |
 | Output destination | Directory supplied by `--output` |
 | Participant output | `users.csv` |
