@@ -138,7 +138,7 @@ The `phase2-conference/v2` manifest identifies the authoritative session table a
 | `media_streams.json` | Directed direct, MCU uplink and MCU downlink segments with codec, network profile, packet counts and optional receiver measurements |
 | `conference_decisions.json` | One decision per eligible attempt with selection, candidate timing, admissions and rejection reasons |
 
-Validation runs at three levels before publication. The **session** checks reconcile the frozen attempt projection, queue parity, answer time, unique and peak human attendance, topology transition and packet totals. **Participant** checks replay line reservations and enforce role, shift, attendance and rejoin constraints. **Stream** checks reconcile segment coverage, compatible codecs and packetization. With tracing enabled they also check RTP progression, mix-minus-self talker identities, receiver counts, loss and jitter. The `configured_vs_observed` section gives denominators, sample sizes and thresholds. The report labels MOS `unavailable (no quality model configured)`.
+Validation runs at three levels before publication. The **session** checks reconcile the frozen attempt projection, queue parity, answer time, unique and peak human attendance, topology transition and packet totals. **Participant** checks replay line reservations and enforce role, shift, attendance and rejoin constraints. **Stream** checks reconcile segment coverage, compatible codecs and packetization. With tracing enabled they also check RTP progression, scheduled mix-minus-self talker identities, receiver counts, loss and jitter. The `configured_vs_observed` section gives denominators, sample sizes and thresholds. The report labels MOS `unavailable (no quality model configured)`.
 
 
 ## Optional directional media traces
@@ -184,12 +184,12 @@ To view the conference runs, build and verify the bundle using the same roots bo
 ```powershell
 python -B extension/dashboard/build_data.py --enterprise-root generated/enterprise-conference --customer-support-root generated/customer-support-conference
 python -B extension/dashboard/build_data.py --enterprise-root generated/enterprise-conference --customer-support-root generated/customer-support-conference --check
-Start-Process .\extension\dashboard\index.html
+Start-Process .\extension\dashboard\local\index.html
 ```
 
 ### Verify each dashboard pairing
 
-Use the two v1 sample roots and the traced v2 roots generated above. Each build replaces the local bundle. Run its matching check and reload the page to view the chosen pairing.
+Use the two v1 sample roots and the traced v2 roots generated above. Any explicit root writes a standalone comparison to the Git-ignored `extension/dashboard/local/` directory. Run its matching check and open `local/index.html` to view that pairing. The Dataset provenance panel shows each slot’s schema, run ID, seed, trace status, structural result and statistical decision counts.
 
 ```powershell
 # Enterprise v1 / Customer Support v1
@@ -211,7 +211,7 @@ python -B extension/dashboard/build_data.py --enterprise-root generated/enterpri
 
 Either flag can be used independently. Omitting a flag selects that slot’s existing `extension/sample/` snapshot. This supports v1/v1, v1/v2, v2/v1 and v2/v2. Running the builder again with no flags restores the default bundle.
 
-**Call attempts** counts each session ID once, including unanswered attempts. Routed endpoint role matches the caller or callee. Participant role matches a human who actually attended, by roster role or session role. **Attendance and media** shows conference size, peak concurrency, meeting timelines, supervisor admissions, receiver QoS and two weighted graphs. Co-attendance uses positive overlap between humans. Media flow uses actual directed stream segments and includes the MCU. The queue clock starts at queue entry and the supervisor delay clock starts at answer.
+**Call attempts** counts each session ID once, including unanswered attempts. Routed endpoint role matches the caller or callee. Participant role matches a human who actually attended, by roster role or session role. **Attendance and media** shows conference size, peak concurrency, meeting timelines, supervisor admissions, receiver QoS and two weighted graphs. Co-attendance uses positive overlap between humans. Media flow uses directed stream segments, with separate nodes for the MCU and automated queue announcements. The queue clock starts at queue entry and the supervisor delay clock starts at answer.
 
 For v1, the dashboard derives two attendance intervals per answered call from connected media time after subtracting early media. Per-path QoS and speech overlays are unavailable. Untraced v2 provides sent counts and stream durations. Traced v2 adds packet-weighted loss and stream-level terminal jitter percentiles. The builder hashes the trace for integrity and embeds stream summaries. Dense speech intervals use 96 occupancy bins per interval. Packet events stay in the published trace.
 

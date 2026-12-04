@@ -17,6 +17,11 @@ MAX_TIMING_MS = 3_600_000
 MAX_RTP_VALUE = 2**32 - 1
 
 
+def v1_stream_rng(seed, session_id, phase, direction):
+    rng = random.Random(f"{seed}:trace:{session_id}:{phase}:{direction}")
+    return rng, rng.getrandbits(16), rng.getrandbits(32)
+
+
 class TraceWriter:
     def __init__(self, cfg, model, sessions, context):
         self.seed = cfg["seed"]
@@ -67,8 +72,9 @@ class TraceWriter:
         if (network["delay_ms"] + network["jitter_ms"]) * hz > MAX_RTP_VALUE * 1000:
             raise ValueError(f"trace_network delay_ms + jitter_ms exceeds the RTP tick range at {hz} Hz")
         if rng is None:
-            rng = random.Random(f"{self.seed}:trace:{key['session_id']}:{key['phase']}:{key['direction']}")
-        seq, timestamp = rng.getrandbits(16), rng.getrandbits(32)
+            rng, seq, timestamp = v1_stream_rng(self.seed, key["session_id"], key["phase"], key["direction"])
+        else:
+            seq, timestamp = rng.getrandbits(16), rng.getrandbits(32)
         if ssrc is None:
             ssrc = rng.getrandbits(32)
         arriving = []
@@ -152,6 +158,8 @@ def write_conference_trace(stage, run_id, cfg, model, settings, tables):
                                        leg["clock_hz"], leg["payload_type"], network=network, rng=rng, ssrc=leg["ssrc"]):
                 if event["kind"] == "rtp":
                     event["talker_participant_ids"] = speech.at(leg, event["send_ms"])
+                    if leg["path_kind"] == "mcu_downlink":
+                        event["talker_basis"] = "scheduled_source_activity"
                 else:
                     ticks = event["rtcp_jitter_ticks"]
                     leg.update(received_packet_count=event["received"], network_lost_packet_count=event["network_lost"],

@@ -4,17 +4,24 @@ import argparse
 import sys
 import csv
 import json
+import shutil
+import tempfile
+import uuid
+from contextlib import contextmanager
 from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+UI_FILES = ("index.html", "app.js", "style.css")
+UI_SOURCE = HERE
 if __package__ in (None, ""):
     sys.path.insert(0, str(HERE.parents[1]))
 from voip.config import OUTCOMES, clock_zone
 from voip.domain import FIELDS, iso_utc
 from voip.publication import (
-    CONFERENCE_SCHEMA_VERSION, current_snapshot, digest, published_identity, read_conference_tables, staging_directory,
+    CONFERENCE_SCHEMA_VERSION, SCHEMA_VERSION, TRACE_EXPORT, current_snapshot, digest, manifest_files,
+    published_identity, read_conference_tables, staging_directory,
 )
 
 
@@ -122,8 +129,9 @@ def speech_overlay(spurts, start, end):
     return {"density": [round(100 * value/duration) for value in bins]}
 
 
-def conference_meetings(tables):
+def conference_meetings(tables, context=()):
     meetings, origins, endpoints = {}, {}, {}
+    queued = {r["session_id"] for r in context if r.get("queue_status")}
     changes = defaultdict(Counter)
     for row in tables["sessions_v2"]:
         sid = row["session_id"]
@@ -156,8 +164,11 @@ def conference_meetings(tables):
             current += ticks[tick]
             meetings[sid]["peak"] = max(meetings[sid]["peak"], current)
     for stream in tables["media_streams"]:
+        sender = endpoints[stream["sender_participant_id"]]
+        if stream["phase"] == "early" and stream["session_id"] in queued:
+            sender = "QUEUE_ANNOUNCEMENT"
         meetings[stream["session_id"]]["paths"].append(dict(
-            sender=endpoints[stream["sender_participant_id"]], receiver=endpoints[stream["receiver_participant_id"]],
+            sender=sender, receiver=endpoints[stream["receiver_participant_id"]],
             kind=stream["path_kind"], codec=stream["codec"], network=stream["network_profile_id"],
             ms=millis(stream["end_time"])-millis(stream["start_time"]), sent=stream["sent_packet_count"],
             received=stream["received_packet_count"], lost=stream["network_lost_packet_count"],
@@ -175,16 +186,40 @@ def bundle(enterprise_root=None, support_root=None):
             data.append(load_scenario(slug, name, root, compact=True))
         except (OSError, TypeError, ValueError, KeyError) as error:
             raise ValueError(f"Dashboard slot {slug!r}: {error}") from error
-    if all("schema_version" not in item for item in data):
+    all_v1 = all(item["provenance"]["schema_version"] == SCHEMA_VERSION for item in data)
+    if enterprise_root is None and support_root is None and not all_v1:
+        raise ValueError("The default dashboard requires two v1 samples. Select custom roots for v2.")
+    if all_v1:
         # The frozen v1/v1 wire format is normalized on load by app.js.
         for item in data:
             del item["meetings"]
     return "window.VOIP_DATA = " + json.dumps(data, separators=(",", ":")) + ";\n"
 
 
+@contextmanager
+def dashboard_snapshot(root, slug):
+    # Git ships the two flat v1 samples. Live publications use immutable runs.
+    if root.resolve() != (HERE.parent / "sample" / slug).resolve() or (root / "runs").exists():
+        yield current_snapshot(root)
+        return
+    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    if manifest.get("schema_version") != SCHEMA_VERSION or manifest.get("scenario_id") != slug:
+        raise ValueError("Invalid packaged v1 sample identity")
+    uuid.UUID(hex=manifest["run_id"])
+    with tempfile.TemporaryDirectory() as directory:
+        snapshot = Path(directory)
+        for filename in manifest_files(manifest):
+            shutil.copyfile(root / filename, snapshot / filename)
+        yield manifest, snapshot
+
+
 def load_scenario(slug, name, root=None, *, compact=False):
     root = root or HERE.parent / "sample" / slug
-    manifest, snapshot = current_snapshot(root)
+    with dashboard_snapshot(root, slug) as (manifest, snapshot):
+        return scenario_data(slug, name, root, manifest, snapshot, compact)
+
+
+def scenario_data(slug, name, root, manifest, snapshot, compact):
     run_id = manifest["run_id"]
     for filename, checksum in manifest["files"].items():
         if digest(snapshot / filename) != checksum:
@@ -200,13 +235,25 @@ def load_scenario(slug, name, root=None, *, compact=False):
     rows = dashboard_rows(snapshot)
     if manifest["schema_version"] == CONFERENCE_SCHEMA_VERSION:
         tables = read_conference_tables(snapshot, manifest, rows["sessions"], rows["users"])
-        rows.update(meetings=conference_meetings(tables), schema_version=CONFERENCE_SCHEMA_VERSION,
+        rows.update(meetings=conference_meetings(tables, rows["context"]), schema_version=CONFERENCE_SCHEMA_VERSION,
                     traced=manifest["trace_enabled"])
         if not compact:
             rows.update(tables)
     else:
         rows["meetings"] = legacy_meetings(rows)
-    return {"id": slug, "name": name, "run_id": run_id, **rows,
+    report = json.loads((snapshot / "validation.json").read_text(encoding="utf-8"))
+    criteria = report.get("configured_vs_observed")
+    counts = None
+    if criteria is not None:
+        statuses = Counter(check["status"] for check in criteria.values())
+        known = ("pass", "insufficient_sample", "review", "inapplicable")
+        if statuses.keys() - set(known):
+            raise ValueError("Unknown configured_vs_observed status in validation.json")
+        counts = {status: statuses[status] for status in known}
+    provenance = dict(schema_version=manifest["schema_version"], seed=manifest["seed"],
+                      traced=TRACE_EXPORT in manifest["files"], structural_status=report.get("structural_status"),
+                      checks=counts)
+    return {"id": slug, "name": name, "run_id": run_id, "provenance": provenance, **rows,
             "peak": peak, "timezone": timezone}
 
 
@@ -220,15 +267,26 @@ def main():
         content = bundle(args.enterprise_root, args.customer_support_root)
     except ValueError as error:
         parser.error(str(error))
-    target = HERE / "data.js"
+    custom = args.enterprise_root is not None or args.customer_support_root is not None
+    destination = HERE / "local" if custom else HERE
+    target = destination / "data.js"
     if args.check:
-        if target.read_text(encoding="utf-8") != content:
+        if not target.is_file() or target.read_text(encoding="utf-8") != content:
             parser.exit(1, "Dashboard data is out of date.\n")
+        if custom and any(not (destination / name).is_file() or digest(destination / name) != digest(UI_SOURCE / name)
+                          for name in UI_FILES):
+            parser.exit(1, "Local dashboard assets are out of date.\n")
         return
-    with staging_directory(HERE) as stage:
+    destination.mkdir(parents=True, exist_ok=True)
+    with staging_directory(destination) as stage:
         temp = stage / target.name
         temp.write_text(content, encoding="utf-8")
+        if custom:
+            for name in UI_FILES:
+                shutil.copyfile(UI_SOURCE / name, stage / name)
+                (stage / name).replace(destination / name)
         temp.replace(target)
+    print(f"Dashboard: {destination / 'index.html'}")
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@ import csv
 import hashlib
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -23,11 +24,11 @@ from extension.dashboard import build_data
 from voip.scheduler import LineCalendar, SupportQueue, generate
 from voip.domain import V2_TABLES, RandomStreams, iso_utc
 from voip.population import build_users
-from voip.trace import TraceWriter
+from voip.trace import DEFAULT_NETWORK, TraceWriter
 from voip import cli
 from voip.scheduler import primary_calendar, schedule_conferences
 from voip.trace import write_conference_trace
-from voip.validation import conference_checks, queue_ledger
+from voip.validation import conference_checks, conference_trace_checks, queue_ledger, supervisor_delay_reference
 
 
 # SHA-256 of the frozen writer's sorted filename-to-checksum map (Windows, POSIX).
@@ -92,6 +93,108 @@ def conference_fixture():
 
 
 class PipelineTests(unittest.TestCase):
+    def test_packaged_v1_samples_build_without_history_and_detect_flat_corruption(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            for slug in ("enterprise", "customer-support"):
+                source = ROOT / "extension/sample" / slug
+                dest = base / "sample" / slug
+                dest.mkdir(parents=True)
+                manifest = load_json(source / "manifest.json")
+                for name in (*manifest["files"], "manifest.json"):
+                    shutil.copyfile(source / name, dest / name)
+            expected = build_data.bundle()
+            with patch.object(build_data, "HERE", base / "dashboard"):
+                self.assertEqual(build_data.bundle(), expected)
+                (dest / "validation.json").write_text("{}")
+                with self.assertRaisesRegex(ValueError, "Checksum mismatch for validation.json"):
+                    build_data.bundle()
+
+    def test_v1_trace_rejects_phase_identity_sequence_payload_and_delay_faults(self):
+        cfg = {"seed": 7}
+        model = load_json(MODEL_PATH)
+        row = dict(session_id="call", start_time="2026-01-05T09:00:00.000Z", codec="PCMU",
+                   duration_ms=160, ring_duration_ms=80, media_duration_ms=100, packet_count=8)
+        context = [dict(early_media_packet_count=2, early_media_duration_ms=40)]
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            TraceWriter(cfg, model, [row], context)(folder, "run")
+            path = folder / "media_trace.jsonl"
+            original = [json.loads(line) for line in path.read_text().splitlines()]
+            def verify(events):
+                path.write_text("".join(json.dumps(e) + "\n" for e in events))
+                trace_checks(path, cfg, model, [row], context, "run")
+            wrapped = deepcopy(original)
+            for i, e in enumerate(wrapped[:3]):
+                if i < 2:
+                    e["sequence"] = (65535 + i) % 65536
+                else:
+                    e["rtcp_extended_highest_sequence"] = 65536
+            verify(wrapped)
+            for index, key, value, error in (
+                    (0, "send_ms", original[0]["send_ms"]+1, "send interval"),
+                    (3, "send_ms", original[3]["send_ms"]+1, "send interval"),
+                    (1, "sequence", original[0]["sequence"], "sequence"),
+                    (0, "ssrc", 0, "SSRC"), (2, "ssrc", 0, "SSRC"),
+                    (0, "payload_type", 111, "RTP event"),
+                    (0, "arrival_ms", original[0]["send_ms"]+45, "Transit delay")):
+                with self.subTest(field=key, index=index), self.assertRaisesRegex(ValueError, error):
+                    changed = deepcopy(original)
+                    changed[index][key] = value
+                    verify(changed)
+
+    def test_conference_downlinks_label_scheduled_speech_and_enforce_transit(self):
+        tables = conference_fixture()[-1]
+        settings = {"media": {"network_profiles": {"default": DEFAULT_NETWORK,
+            "drop": dict(DEFAULT_NETWORK, burst_start_probability=1, burst_end_probability=0)}}}
+        for leg in tables["media_streams"]:
+            if leg["path_kind"] == "mcu_uplink":
+                leg["network_profile_id"] = "drop"
+        for p in tables["participants"]:
+            if p["user_id"]:
+                p["talk_spurts"] = [dict(interval_index=i["interval_index"], start_time=i["joined_at"],
+                                         end_time=i["left_at"]) for i in p["attendance_intervals"]]
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            cfg = {"seed": 7}
+            write_conference_trace(folder, "run", cfg, load_json(MODEL_PATH), settings, tables)
+            path = folder / "media_trace.jsonl"
+            conference_trace_checks(path, cfg, settings, tables, "run")
+            events = [json.loads(line) for line in path.read_text().splitlines()]
+            delivered = [e for e in events if e["kind"] == "rtp" and not e["lost"]]
+            self.assertTrue(delivered)
+            self.assertTrue(all(e["talker_participant_ids"] and e["talker_basis"] == "scheduled_source_activity"
+                                for e in delivered))
+            for e in delivered:
+                e["arrival_ms"] += 20
+            path.write_text("".join(json.dumps(e) + "\n" for e in events))
+            with self.assertRaisesRegex(ValueError, "Transit delay"):
+                conference_trace_checks(path, cfg, settings, tables, "run")
+
+    def test_dashboard_rejects_checksummed_impossible_receiver_fields(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cmd, root = self.conference_cli_inputs(Path(tmp))
+            with patch.object(sys, "argv", cmd), redirect_stdout(StringIO()):
+                cli.main()
+            manifest = load_json(root / "manifest.json")
+            snapshot = root / "runs" / manifest["run_id"]
+            path = snapshot / "media_streams.json"
+            legs = load_json(path)
+            leg = next(r for r in legs if r["received_packet_count"])
+            for key, value in (("network_lost_packet_count", leg["sent_packet_count"]+1),
+                               ("late_discard_count", leg["received_packet_count"]+1),
+                               ("reordered_packet_count", leg["received_packet_count"]),
+                               ("receiver_jitter_ms", leg["receiver_jitter_ms"] + .25)):
+                with self.subTest(field=key):
+                    old, leg[key] = leg[key], value
+                    path.write_text(json.dumps(legs))
+                    manifest["files"][path.name] = digest(path)
+                    for dest in (root, snapshot):
+                        (dest / "manifest.json").write_text(json.dumps(manifest))
+                    with self.assertRaisesRegex(ValueError, "packet count mismatch|receiver jitter"):
+                        build_data.load_scenario("enterprise", "Enterprise", root)
+                    leg[key] = old
+
     def conference_cli_inputs(self, folder):
         cfg = load_json(ROOT / "config/extension/enterprise.json")
         cfg.pop("avg_daily_outgoing")
@@ -151,9 +254,19 @@ class PipelineTests(unittest.TestCase):
                             build_data.main()
                             with patch.object(sys, "argv", args+["--check"]):
                                 build_data.main()
-                            js = (base / "data.js").read_text(encoding="utf-8")
+                            self.assertFalse((base / "data.js").exists())
+                            js = (base / "local" / "data.js").read_text(encoding="utf-8")
                             items = json.loads(js.removeprefix("window.VOIP_DATA = ").removesuffix(";\n"))
                             for d, mode in zip(items,(left,right)):
+                                root = inputs[d["id"], mode]
+                                manifest, report = (load_json(root / name) for name in ("manifest.json", "validation.json"))
+                                self.assertEqual(d["run_id"], manifest["run_id"])
+                                metadata = d["provenance"]
+                                self.assertEqual((metadata["schema_version"], metadata["seed"], metadata["traced"]),
+                                    (manifest["schema_version"], manifest["seed"], mode.endswith("traced")))
+                                self.assertEqual(metadata["structural_status"], report["structural_status"])
+                                for status, count in metadata["checks"].items():
+                                    self.assertEqual(count, sum(c["status"] == status for c in report["configured_vs_observed"].values()))
                                 self.assertEqual(len(d["sessions"]), 3)
                                 self.assertNotIn("participants", d)
                                 self.assertNotIn("conference_decisions", d)
@@ -252,6 +365,9 @@ class PipelineTests(unittest.TestCase):
                 for r in legs.values():
                     self.assertEqual(r["sent_packet_count"], r["received_packet_count"] + r["network_lost_packet_count"])
             metrics = load_json(out / "validation.json")["configured_vs_observed"]
+            self.assertEqual(metrics["conference.queue_parity"]["status"], "inapplicable")
+            self.assertIsNone(metrics["conference.queue_parity"]["observed"])
+            self.assertEqual(metrics["conference.primary_schedule_parity"]["sample_size"], 2)
             self.assertIn("conference.qos.mcu_downlink.wan.receiver_jitter", metrics)
             self.assertGreater(metrics["conference.qos.mcu_downlink.wan.packet_loss"]["observed"], 0)
             manifest = load_json(out / "manifest.json")
@@ -309,8 +425,23 @@ class PipelineTests(unittest.TestCase):
         settings = conference_settings(cfg, model)
         tables = schedule_conferences(cfg, model, settings, users, rows, context)
         self.assertEqual((users, offered, rows, context), base)
+        meetings = build_data.conference_meetings(tables, context)
+        queue = {c["session_id"]: c["queue_status"] for c in context}
+        sources = {p["participant_id"]: p["user_id"] or "MCU_BRIDGE" for p in tables["participants"]}
+        announcements = set()
+        for leg in tables["media_streams"]:
+            sid = leg["session_id"]
+            if leg["phase"] == "early" and queue[sid]:
+                announcements.add(queue[sid])
+        for sid, meeting in meetings.items():
+            raw = [r for r in tables["media_streams"] if r["session_id"] == sid]
+            for leg, path in zip(raw, meeting["paths"], strict=True):
+                expected = "QUEUE_ANNOUNCEMENT" if queue[sid] and leg["phase"] == "early" else sources[leg["sender_participant_id"]]
+                self.assertEqual(path["sender"], expected)
+        self.assertEqual(announcements, {"abandoned", "served"})
         checks = conference_checks(cfg, model, settings, users, rows, context, offered, original, tables)
         self.assertEqual(checks["conference.queue_parity"]["status"], "pass")
+        self.assertEqual(checks["conference.primary_schedule_parity"]["sample_size"], len(rows))
         self.assertTrue(any(s["session_kind"] == "support_barge_in" for s in tables["sessions_v2"]))
         self.assertEqual({d["session_id"] for d in tables["conference_decisions"]},
                          {c["session_id"] for c in context if c["queue_status"] == "served"})
@@ -318,6 +449,40 @@ class PipelineTests(unittest.TestCase):
         context[0]["queue_wait_ms"] = -1
         with self.assertRaisesRegex(ValueError, "queue_parity"):
             conference_checks(cfg, model, settings, users, rows, context, offered, original, tables)
+
+    def test_supervisor_delay_uses_independent_availability_adjusted_reference(self):
+        cfg = load_json(ROOT / "config/extension/customer-support-conference.json")
+        model = load_json(MODEL_PATH)
+        settings = conference_settings(cfg, model)
+        rng = RandomStreams.from_seed(cfg["seed"])
+        users = build_users(cfg, model, verify_config(cfg, model), rng.roster)
+        offered = []
+        rows, context = generate(cfg, model, users, rng.routing, None, rng, offered_starts=offered)
+        from voip import scheduler
+        original_rng = scheduler.conference_rng
+        class MinimumDelay:
+            def randint(self, low, high):
+                return low
+        def biased(*key):
+            return MinimumDelay() if key[-1] == "join_delay" else original_rng(*key)
+        with patch.object(scheduler, "conference_rng", biased):
+            tables = schedule_conferences(cfg, model, settings, users, rows, context)
+        with self.assertRaisesRegex(ValueError, "conference.support.join_delay"):
+            conference_checks(cfg, model, settings, users, rows, context, offered, queue_ledger(rows, context, offered), tables)
+
+        session = next(s for s in tables["sessions_v2"] if s["session_kind"] == "support_barge_in"
+                       and s["connected_duration_ms"] > 31000 and
+                       users[users[s["callee_id"]]["reports_to_user_id"]]["role"] == "team_lead")
+        lead = users[session["callee_id"]]["reports_to_user_id"]
+        rules = deepcopy(settings)
+        rules["support"]["supervisor_roles"] = ["team_lead"]
+        answer = datetime.fromisoformat(session["answer_time"])
+        calendar = LineCalendar(1)
+        calendar.reserve(lead, answer, answer + timedelta(seconds=20))
+        with patch("voip.validation.on_shift", return_value=True):
+            mean, variance = supervisor_delay_reference(cfg, rules, users, session, calendar)
+        self.assertEqual(mean, 25000)
+        self.assertAlmostEqual(variance, (10001**2-1)/12)
 
     def test_support_supervisor_fallback_busy_short_and_abandoned(self):
         cfg = load_json(ROOT / "config/extension/customer-support.json")
@@ -975,7 +1140,10 @@ class PipelineTests(unittest.TestCase):
                 self.assertEqual(checks[metric]["status"], "pass")
                 self.assertGreater(checks[metric]["observed"], 0)
             clean = dict(cfg, trace_network={})
-            wrong = trace_checks(snapshot / "media_trace.jsonl", clean, model, rows, [{} for _ in rows],
+            with self.assertRaisesRegex(ValueError, "Transit delay"):
+                trace_checks(snapshot / "media_trace.jsonl", clean, model, rows, [{} for _ in rows], manifest["run_id"])
+            # Keep every transit delay feasible while testing statistical loss/jitter failures.
+            wrong = trace_checks(snapshot / "media_trace.jsonl", dict(cfg, trace_network={"jitter_ms": 48}), model, rows, [{} for _ in rows],
                                  manifest["run_id"])
             for metric in wrong:
                 with self.assertRaisesRegex(ValueError, metric):

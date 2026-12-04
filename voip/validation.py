@@ -15,7 +15,7 @@ from .config import (
 from .population import conference_rng, enterprise_invitees, reporting_relation, supervisor_candidates
 from .scheduler import LineCalendar, SupportQueue, primary_calendar, on_shift
 from .session import time_ms
-from .trace import DEFAULT_NETWORK, SpeechSources
+from .trace import DEFAULT_NETWORK, SpeechSources, v1_stream_rng
 
 
 def validate(cfg, model, users, sessions, context, *, offered_starts=None, configured_metrics=None):
@@ -421,22 +421,57 @@ def receiver_jitter(arrivals, hz):
     return int(jitter) if previous is not None else None
 
 
+def transit_bounds(network):
+    center, spread = network["delay_ms"], network["jitter_ms"]
+    return max(0, round(center - spread)), max(0, round(center + spread))
+
+
+def verify_receiver_summary(key, summary, arrivals, first_seq, sent, hz, deadline):
+    received = len(arrivals)
+    high = -1
+    reordered = 0
+    for _, index, _ in sorted(arrivals):
+        reordered += index < high
+        high = max(high, index)
+    span = high - min(index for _, index, _ in arrivals) + 1 if received else 0
+    missing = span - received
+    expected = dict(sent=sent, received=received, network_lost=sent-received, reordered=reordered,
+                    late_discarded=sum(delay > deadline for _, _, delay in arrivals),
+                    rtcp_jitter_ticks=receiver_jitter(arrivals, hz),
+                    rtcp_extended_highest_sequence=first_seq + high if received else None,
+                    rtcp_cumulative_lost=missing if received else None,
+                    rtcp_fraction_lost=min(255, missing * 256 // span) if span else None)
+    if summary is None or any(k not in summary or type(summary[k]) is not type(v) or summary[k] != v
+                              for k, v in expected.items()):
+        raise ValueError(f"Receiver summary or packet count mismatch for {key}")
+    return expected
+
+
 def trace_checks(path, cfg, model, sessions, context, run_id):
     network = DEFAULT_NETWORK | cfg.get("trace_network", {})
+    delay_min, delay_max = transit_bounds(network)
     amplitude = network["jitter_ms"]
     start = network["burst_start_probability"]
     persistence = 1 - start - network["burst_end_probability"]
     pending = {}
     for row, detail in zip(sessions, context, strict=True):
         if row["packet_count"]:
-            hz = model["rtp_formats"][row["codec"]]["clock_hz"]
+            fmt = model["rtp_formats"][row["codec"]]
+            ptime = model["codec_packet_ms"][row["codec"]]
             early = detail.get("early_media_packet_count", 0)
             connected = (row["packet_count"] - early) // 2
+            start_ms = time_ms(row["start_time"])
+            answer_ms = start_ms + row["duration_ms"] - (row["media_duration_ms"] - detail.get("early_media_duration_ms", 0))
+            early_ms = start_ms if detail.get("queue_status") else answer_ms - row["ring_duration_ms"]
             for phase, direction, count in (("early", "callee_to_caller", early),
                                             ("connected", "caller_to_callee", connected),
                                             ("connected", "callee_to_caller", connected)):
                 if count:
-                    pending[row["session_id"], phase, direction] = (count, hz, model["codec_packet_ms"][row["codec"]])
+                    begin = early_ms if phase == "early" else answer_ms
+                    end = answer_ms if phase == "early" else start_ms + row["duration_ms"]
+                    if begin < start_ms or begin + count * ptime > end:
+                        raise ValueError(f"RTP phase exceeds call bounds for {row['session_id']}")
+                    pending[row["session_id"], phase, direction] = (count, fmt, ptime, begin)
     lost = sent = 0
     expected_loss = variance = 0.
     jitter_values, jitter_reference = [], []
@@ -445,33 +480,50 @@ def trace_checks(path, cfg, model, sessions, context, run_id):
         for key, stream in groupby(events, lambda e: (e["session_id"], e["phase"], e["direction"])):
             if key not in pending:
                 raise ValueError(f"Unexpected trace stream {key}")
-            count, hz, ptime = pending.pop(key)
+            count, fmt, ptime, next_send = pending.pop(key)
+            hz = fmt["clock_hz"]
             tick_step = hz * ptime // 1000
-            next_timestamp = next_send = None
+            next_timestamp = next_seq = first_seq = None
+            identity_rng, _, _ = v1_stream_rng(cfg["seed"], *key)
+            ssrc = identity_rng.getrandbits(32)
             rng = random.Random(f"jitter-reference:{key}")
             arrivals, reference = [], []
             seen = 0
             summary = None
             probability = covariance = 0.
             for event in stream:
-                if event["run_id"] != run_id or summary is not None:
+                if (event.get("schema_version") != 1 or event["run_id"] != run_id or summary is not None
+                        or event.get("clock_hz") != hz):
                     raise ValueError(f"Invalid trace ordering or run for {key}")
+                source_id = event.get("ssrc")
+                if type(source_id) is not int or source_id != ssrc:
+                    raise ValueError(f"Invalid RTP SSRC for {key}")
                 if event["kind"] == "receiver_summary":
                     summary = event
                     continue
-                if event["kind"] != "rtp" or event["clock_hz"] != hz:
+                if event["kind"] != "rtp" or type(event.get("payload_type")) is not int or event["payload_type"] != fmt["payload_type"]:
                     raise ValueError(f"Invalid RTP event for {key}")
+                seq = event.get("sequence")
+                if type(seq) is not int or not 0 <= seq < 65536 or (next_seq is not None and seq != next_seq):
+                    raise ValueError(f"Invalid RTP sequence for {key}")
+                if first_seq is None:
+                    first_seq = seq
+                next_seq = (seq + 1) % 65536
                 stamp, arrival = event["send_ms"], event["arrival_ms"]
                 timestamp = event.get("timestamp")
                 if (type(timestamp) is not int or not 0 <= timestamp < 2**32
                         or (next_timestamp is not None and timestamp != next_timestamp)):
                     raise ValueError(f"Invalid RTP timestamp progression for {key} at packet {seen}")
-                if next_send is not None and stamp != next_send:
+                if seen >= count or type(stamp) is not int or stamp != next_send:
                     raise ValueError(f"Invalid RTP send interval for {key} at packet {seen}")
                 next_timestamp = (timestamp + tick_step) % 2**32
                 next_send = stamp + ptime
-                if event["lost"] != (arrival is None):
+                if event["lost"] is not (arrival is None):
                     raise ValueError(f"Inconsistent packet loss for {key}")
+                if arrival is not None and (type(arrival) is not int or not delay_min <= arrival-stamp <= delay_max):
+                    raise ValueError(f"Transit delay outside configured range for {key}")
+                if event["late_discard"] is not (arrival is not None and arrival-stamp > network["playout_delay_ms"]):
+                    raise ValueError(f"Invalid late discard for {key}")
                 if arrival is not None:
                     arrivals.append((arrival, seen, arrival-stamp))
                     if amplitude:
@@ -485,14 +537,12 @@ def trace_checks(path, cfg, model, sessions, context, run_id):
                 covariance += current_variance
                 expected_loss += probability
                 seen += 1
-            ticks = receiver_jitter(arrivals, hz)
-            dropped = seen - len(arrivals)
-            if (seen != count or summary is None or summary.get("clock_hz", hz) != hz or summary["sent"] != seen
-                    or summary["received"] != len(arrivals) or summary["network_lost"] != dropped
-                    or summary["rtcp_jitter_ticks"] != ticks):
+            receiver = verify_receiver_summary(key, summary, arrivals, first_seq, seen, hz, network["playout_delay_ms"])
+            if seen != count:
                 raise ValueError(f"Receiver summary or packet count mismatch for {key}")
             sent += seen
-            lost += dropped
+            lost += receiver["network_lost"]
+            ticks = receiver["rtcp_jitter_ticks"]
             if ticks is not None:
                 jitter_values.append(ticks * 1000 / hz)
                 ref_ticks = receiver_jitter(reference, hz) if amplitude else 0
@@ -915,13 +965,53 @@ def check_attendance_decision(cfg, settings, users, session, decision, calendar)
         raise ValueError("Incorrect conference decision outcome")
 
 
+def supervisor_delay_reference(cfg, settings, users, session, calendar):
+    """Conditional mean and variance for this opportunity before reserving its supervisor."""
+    rules = settings["support"]
+    low, high = rules["join_after_answer_ms_range"]
+    low = max(1, low)
+    last = min(high, session["connected_duration_ms"] - settings["min_attendance_ms"])
+    answer, end = (datetime.fromisoformat(session[k]) for k in ("answer_time", "end_time"))
+    zone = clock_zone(cfg["timezone"])
+    remaining = 1.0
+    components = []
+    for uid in supervisor_candidates(users, session["callee_id"], rules["supervisor_roles"]):
+        # All stays end at call end. Moving the join later can only remove a
+        # staffing or capacity conflict, so feasible integer delays form a suffix.
+        left, right = low, last + 1
+        while left < right:
+            mid = (left + right) // 2
+            start = answer + timedelta(milliseconds=mid)
+            if on_shift(users[uid], start, end, zone) and calendar.fits(uid, start, end):
+                right = mid
+            else:
+                left = mid + 1
+        width = last - left + 1
+        if width > 0:
+            chance = width / (high - low + 1)
+            components.append((remaining * chance, (left + last) / 2, (width**2 - 1) / 12))
+            remaining *= 1 - chance
+            if not remaining:
+                break
+    mass = sum(weight for weight, _, _ in components)
+    if not mass:
+        raise ValueError("Admitted supervisor has no feasible configured join delay")
+    mean = sum(w*m for w, m, _ in components) / mass
+    variance = sum(w*(v + (m-mean)**2) for w, m, v in components) / mass
+    return mean, variance
+
+
 def conference_checks(cfg, model, settings, users, sessions, context, offered, primary, tables, *, traced=False):
     validate_sidecars(tables, sessions, list(users.values()), settings["media"]["network_profiles"], traced)
     if primary != queue_ledger(sessions, context, offered):
         raise ValueError("conference.queue_parity: primary schedule changed")
     size = sum(bool(c.get("queue_status")) for c in context)
-    metrics = {"conference.queue_parity": criterion(1, 1, (1, 1), "exact match",
-               "primary schedule including offered arrivals", "queue offers", size, 0)}
+    metrics = {"conference.primary_schedule_parity": criterion(1, 1, (1, 1), "exact match",
+               "all primary attempts", "primary schedule including offered arrivals", len(sessions), 1),
+               "conference.queue_parity": criterion(1 if size else None, 1, (1, 1), "exact match",
+               "queue offers", "served and abandoned attempts", size, 1)}
+    if not size:
+        metrics["conference.queue_parity"]["status"] = "inapplicable"
     calendar = primary_calendar(cfg, sessions, context)
     people, streams = defaultdict(list), defaultdict(list)
     for p in tables["participants"]:
@@ -938,6 +1028,7 @@ def conference_checks(cfg, model, settings, users, sessions, context, offered, p
     if eligible != decisions.keys():
         raise ValueError("Incomplete eligible conference decisions")
     observed_overlap, reference_overlap = [], []
+    delay_reference = []
     for s in sorted(tables["sessions_v2"], key=lambda s: (s["answer_time"] or "", s["session_id"])):
         sid = s["session_id"]
         row, detail = attempts[sid]
@@ -949,6 +1040,8 @@ def conference_checks(cfg, model, settings, users, sessions, context, offered, p
                       if p["user_id"] not in (None, row["caller_id"], row["callee_id"])}
             if admitted != actual or bool(actual) != (d["decision"] == "admitted") or (not d["selected"] and actual):
                 raise ValueError(f"Decision/attendance mismatch for {sid}")
+        if s["session_kind"] == "support_barge_in":
+            delay_reference.append(supervisor_delay_reference(cfg, settings, users, s, calendar))
         validate_session_media(cfg, model, settings, users, row, detail, s, people[sid], streams[sid], calendar)
         if s["mcu_start_time"]:
             if not d or not d["selected"] or s["session_kind"] != ("support_barge_in" if support else "enterprise_meeting"):
@@ -975,12 +1068,10 @@ def conference_checks(cfg, model, settings, users, sessions, context, offered, p
         low, high = rules["join_after_answer_ms_range"]
         if any(not low <= delay <= high for delay in delays):
             raise ValueError("Supervisor join delay outside configured range")
-        feasible_delays = [c["join_delay_ms"] for d in decisions for c in d["candidates"]
-                           if c["status"] in ("available", "admitted")]
-        expected = fmean(feasible_delays) if feasible_delays else None
-        margin = 4 * pstdev(feasible_delays)/math.sqrt(len(delays)) if delays else 0
+        expected = fmean(m for m, _ in delay_reference) if delays else None
+        margin = 4 * math.sqrt(sum(v for _, v in delay_reference)) / len(delays) if delays else 0
         metrics["conference.support.join_delay"] = criterion(fmean(delays) if delays else None, expected,
-            (max(low, expected-margin), min(high, expected+margin)) if feasible_delays else (low, high),
+            (max(low, expected-margin), min(high, expected+margin)) if delays else (low, high),
             "ms", "admitted supervisors", "available post-answer opportunities", len(delays), 30)
     else:
         low, high = rules["human_count_range"]
@@ -1038,13 +1129,14 @@ def conference_trace_checks(path, cfg, settings, tables, run_id):
             hz, ptime = leg["clock_hz"], leg["ptime_ms"]
             begin = time_ms(leg["start_time"])
             network = settings["media"]["network_profiles"][leg["network_profile_id"]]
+            delay_min, delay_max = transit_bounds(network)
             cohort = strata[leg["path_kind"], leg["network_profile_id"]]
             rng = conference_rng(cfg["seed"], leg["session_id"], stream_id, "validation/jitter")
             enter = network["burst_start_probability"]
             persistence = 1 - enter - network["burst_end_probability"]
             probability = covariance = 0.
             arrivals, reference = [], []
-            seen = late = 0
+            seen = 0
             first_seq = next_seq = next_ts = summary = None
             for event in events:
                 if (event.get("schema_version") != 2 or event.get("session_id") != leg["session_id"]
@@ -1064,16 +1156,18 @@ def conference_trace_checks(path, cfg, settings, tables, run_id):
                 stamp = begin + seen * ptime
                 if (seen >= leg["sent_packet_count"] or event.get("kind") != "rtp" or event["send_ms"] != stamp
                         or event.get("payload_type") != leg["payload_type"]
+                        or ("talker_basis" in event and event["talker_basis"] != "scheduled_source_activity")
                         or event.get("talker_participant_ids") != speech.at(leg, stamp)):
                     raise ValueError(f"Invalid packet timing, payload or mix for {stream_id}")
                 arrival = event["arrival_ms"]
                 if (event["lost"] is not (arrival is None) or
                         (arrival is not None and (type(arrival) is not int or arrival < stamp))):
                     raise ValueError(f"Invalid packet delivery for {stream_id}")
+                if arrival is not None and not delay_min <= arrival-stamp <= delay_max:
+                    raise ValueError(f"Transit delay outside configured range for {stream_id}")
                 is_late = arrival is not None and arrival - stamp > network["playout_delay_ms"]
                 if event["late_discard"] is not is_late:
                     raise ValueError(f"Invalid late discard for {stream_id}")
-                late += is_late
                 if arrival is not None:
                     arrivals.append((arrival, seen, arrival - stamp))
                     amplitude = network["jitter_ms"]
@@ -1088,24 +1182,12 @@ def conference_trace_checks(path, cfg, settings, tables, run_id):
                 seen += 1
             received = len(arrivals)
             lost = seen - received
-            high = -1
-            reordered = 0
-            for _, index, _ in sorted(arrivals):
-                reordered += index < high
-                high = max(index, high)
-            ticks = receiver_jitter(arrivals, hz)
+            receiver = verify_receiver_summary(stream_id, summary, arrivals, first_seq, seen, hz, network["playout_delay_ms"])
+            ticks = receiver["rtcp_jitter_ticks"]
             jitter = ticks * 1000 / hz if received else None
-            expected = dict(sent=seen, received=received, network_lost=lost, late_discarded=late,
-                            reordered=reordered, rtcp_jitter_ticks=ticks)
-            span = high - min(index for _, index, _ in arrivals) + 1 if received else 0
-            missing = span - received
-            expected.update(rtcp_extended_highest_sequence=first_seq + high if received else None,
-                            rtcp_cumulative_lost=missing if received else None,
-                            rtcp_fraction_lost=min(255, missing*256//span) if received else None)
-            if (summary is None or any(summary.get(k) != v for k,v in expected.items())
-                    or seen != leg["sent_packet_count"] or received != leg["received_packet_count"]
-                    or lost != leg["network_lost_packet_count"] or late != leg["late_discard_count"]
-                    or reordered != leg["reordered_packet_count"] or ticks != leg["receiver_jitter_ticks"]
+            if (seen != leg["sent_packet_count"] or received != leg["received_packet_count"]
+                    or lost != leg["network_lost_packet_count"] or receiver["late_discarded"] != leg["late_discard_count"]
+                    or receiver["reordered"] != leg["reordered_packet_count"] or ticks != leg["receiver_jitter_ticks"]
                     or jitter != leg["receiver_jitter_ms"]):
                 raise ValueError(f"Receiver summary or packet count mismatch for {stream_id}")
             cohort["sent"] += seen

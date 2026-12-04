@@ -14,6 +14,7 @@ venv/
 
 # Generated baseline and validation outputs
 /generated/
+/extension/dashboard/local/
 
 # Ignore generated scenario run outputs
 extension/sample/customer-support/runs/

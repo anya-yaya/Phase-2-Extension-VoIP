@@ -126,7 +126,7 @@ Each `configured_vs_observed` entry includes `observed`, `expected`, `acceptance
 
 Both modes check category and outcome mix, connected duration statistics, offered and accepted arrival gaps, and queue service level where applicable. Connected duration bounds account for eligible patterns and packet rounding. The Support service-level denominator includes abandoned offers; the numerator counts served offers whose wait plus ring time meets the configured window.
 
-V2 adds selection share, requested size bins, proposed and realized attendance behaviour, supervisor admissions and join delay, speech overlap and exact primary-schedule parity. Traced v2 reports loss and terminal receiver jitter by path kind and network profile. MOS is `unavailable (no quality model configured)`.
+V2 adds selection share, requested size bins, proposed and realized attendance behaviour, supervisor admissions and join delay, speech overlap and exact primary-schedule parity across all attempts. Queue parity is inapplicable for zero queue offers. The supervisor delay reference conditions the configured uniform delay on shift coverage, line availability and minimum attendance before admission. Traced v2 reports loss and terminal receiver jitter by path kind and network profile. MOS is `unavailable (no quality model configured)`.
 
 ## Sampler-choice diagnostics
 

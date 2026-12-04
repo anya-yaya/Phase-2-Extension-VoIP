@@ -1,2 +1,5 @@
 # Preserve checksums of published datasets across platforms.
 **/runs/** -text
+# Release sample manifests hash the Windows writer's CRLF exports.
+extension/sample/*/*.csv text eol=crlf
+extension/sample/*/*.json text eol=crlf

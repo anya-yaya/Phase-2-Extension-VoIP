@@ -365,6 +365,14 @@ def validate_sidecars(tables, sessions, users, networks, traced):
                 or (not traced and r.estimated_mos is not None)
                 or (r.estimated_mos is None) != (r.mos_model_id is None)):
             raise ValueError(f"Invalid nullable quality fields for {r.stream_id}")
+        if traced and (r.received_packet_count + r.network_lost_packet_count != r.sent_packet_count
+                       or r.late_discard_count > r.received_packet_count
+                       or r.reordered_packet_count > max(0, r.received_packet_count - 1)):
+            raise ValueError(f"Receiver packet count mismatch for {r.stream_id}")
+        if r.received_packet_count and (not 0 <= r.receiver_jitter_ticks < 2**32
+                or r.receiver_jitter_ms != r.receiver_jitter_ticks * 1000 / r.clock_hz
+                or (r.received_packet_count == 1 and r.receiver_jitter_ticks != 0)):
+            raise ValueError(f"Inconsistent receiver jitter for {r.stream_id}")
     decision_ids = set()
     for row in tables["conference_decisions"]:
         if (not isinstance(row, dict) or not isinstance(row.get("session_id"), str)

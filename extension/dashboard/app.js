@@ -193,8 +193,16 @@ function drawBars(dataset, config) {
   });
   const combined = new Map();
   for (const item of series) for (const [name, value] of item.values) increment(combined, name, value);
-  const labels = fixed || [...combined.keys()].sort((a, b) => combined.get(b) - combined.get(a)
-    || a.localeCompare(b)).slice(0, limit || 12);
+  const ranked = [...combined.keys()].sort((a, b) => combined.get(b) - combined.get(a) || a.localeCompare(b));
+  const labels = fixed || ranked.slice(0, limit || 12);
+  if (key === "departmentFlows" && ranked.length > labels.length) {
+    const remainder = ranked.slice(labels.length);
+    for (const item of series) {
+      item.values = new Map(item.values);
+      item.values.set("Other", remainder.reduce((sum, name) => sum + (item.values.get(name) || 0), 0));
+    }
+    labels.push("Other");
+  }
   const width = 600;
   const horizontal = key !== "hours";
   const height = horizontal ? Math.max(165, 80 + labels.length * 25) : 255;
@@ -328,7 +336,7 @@ const charts = [
   ["outcomes", "Call outcomes", outcomeOrder.map(title)],
   ["roles", "Activity by role"],
   ["departments", "Activity by department"],
-  ["departmentFlows", "Calls between departments"],
+  ["departmentFlows", "Top 12 department flows", null, 12],
   ["users", "Most active users", null, 12],
   ["pairs", "Most frequent pairs", null, 10],
   ["repeats", "Repeated interactions", ["First within filter", "Repeat within filter"]],
@@ -341,6 +349,11 @@ const charts = [
 const mediaChoices = new Map();
 const format = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
 const display = value => value == null ? "Unavailable" : format.format(value);
+const lossPercent = (lost, sent) => {
+  if (lost == null || !sent) return "Unavailable";
+  const percent = 100 * lost / sent;
+  return percent > 0 && percent < 0.01 ? "<0.01%" : display(percent) + "%";
+};
 const sec = ms => display(ms / 1000) + " s";
 
 function element(tag, text, className) {
@@ -525,7 +538,7 @@ function receiverPanel(current) {
     const sent = sum("sent");
     rows.push([d.name, ...[matches.length,sent].map(v => display(d.schema_version ? v : null)),
       ...["received","lost","late"].map(k => display(d.traced ? sum(k) : null)),
-      display(d.traced && sent ? sum("lost")*100/sent : null),
+      lossPercent(d.traced ? sum("lost") : null, sent),
       display(percentile(jitter,.5)),display(percentile(jitter,.9))]);
   }
   tableOf(box,["Scenario","Streams","Sent","Received","Lost","Late discards","Loss (%)","Median jitter (ms)","P90 jitter (ms)"],rows);
@@ -568,7 +581,7 @@ function graphEdges(dataset, flow, unit) {
 
 function graphPanel(current, flow) {
   const box = section(flow ? "Media-flow graph" : "Co-attendance graph", flow
-    ? "Directed edges connect senders to receivers. MCU_BRIDGE groups the mixer across calls in each scenario."
+    ? "Directed edges connect senders to receivers. MCU_BRIDGE groups mixers. QUEUE_ANNOUNCEMENT identifies automated pre-answer media."
     : "Undirected edges connect humans with positive overlapping attendance. Each shared conference counts once per pair.");
   const controls = element("div", undefined, "controls");
   box.append(controls);
@@ -612,7 +625,7 @@ function graphPanel(current, flow) {
     for (const [id,[x,y]] of points) {
       ctx.fillStyle = id === "MCU_BRIDGE" ? "#17263a" : d.color;
       ctx.beginPath(); ctx.arc(x,y,id === "MCU_BRIDGE" ? 7 : 4,0,2*Math.PI); ctx.fill();
-      if (ids.length <= 10 || id === "MCU_BRIDGE") ctx.fillText(id,x+6,y-6);
+      if (ids.length <= 10 || id === "MCU_BRIDGE" || id === "QUEUE_ANNOUNCEMENT") ctx.fillText(id,x+6,y-6);
     }
     hover(canvas,600,310,(x,y) => [...points].find(([,p]) => Math.hypot(x-p[0],y-p[1]) < 9)?.[0]);
     const detail = element("details");
@@ -670,4 +683,17 @@ function render() {
 }
 
 filters.forEach((filter) => byId(filter).addEventListener("change", render));
+for (const dataset of datasets) {
+  const p = dataset.provenance;
+  const card = element("article");
+  card.append(element("h3", dataset.name), element("p", "Run ID " + dataset.run_id));
+  if (p) {
+    card.append(element("p", p.schema_version + " · seed " + p.seed + " · media trace " + (p.traced ? "enabled" : "disabled")),
+      element("p", "Structural validation " + (p.structural_status ?? "unavailable")));
+    const c = p.checks;
+    card.append(element("p", c ? `Configured checks · ${c.pass} pass · ${c.insufficient_sample} inconclusive · ${c.review} review`
+      + (c.inapplicable ? ` · ${c.inapplicable} inapplicable` : "") : "Configured checks unavailable"));
+  } else card.append(element("p", "Validation provenance unavailable for this bundle."));
+  byId("provenance").append(card);
+}
 render();

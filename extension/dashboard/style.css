@@ -40,3 +40,7 @@ button:hover,button:focus-visible{background:#e6f1f7;outline:2px solid #337e8c;o
 .attendance{background:#a8cece;top:3px;bottom:3px}.attendance.bridge{background:repeating-linear-gradient(45deg,#78869b,#78869b 3px,#bec7d3 3px,#bec7d3 6px)}
 .speech{background:#17596c;top:7px;bottom:7px}.time-mark{height:100%;border-right:1px dashed #83522c;pointer-events:none}
 .marker-key{color:#684423;font-size:.83rem}.analysis summary{cursor:pointer;color:#225875;font-weight:600;font-size:.85rem}
+.provenance{margin-bottom:18px;padding:12px 15px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+.provenance h2,.provenance h3{margin:0;font-size:.95rem}
+#provenance{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(290px,100%),1fr));gap:12px;margin-top:8px}
+.provenance p{margin:4px 0;font-size:.82rem;color:var(--muted);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}

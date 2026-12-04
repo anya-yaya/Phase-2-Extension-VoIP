@@ -1,10 +1,8 @@
 # Validation report for the comparison dashboard
 
-The current Enterprise and Customer Support datasets are published to
-[`sample/enterprise`](sample/enterprise/manifest.json) and
-[`sample/customer-support`](sample/customer-support/manifest.json).
-Each manifest identifies the snapshot under `runs/<run_id>/`. Read the matching `validation.json` there to reconcile a run with the dashboard. The builder checks both scenario identities, manifests, output checksums, and chart inputs before embedding the data. Follow the [extension build commands](README.md)
-to generate, embed, and check a new pair of runs.
+The tracked comparison uses two `phase1-18/v1` reference roots, `extension/sample/enterprise` and `extension/sample/customer-support`. Each manifest identifies its seed, run ID and file hashes. A clean checkout contains the checksummed flat samples. Published runs also have an immutable snapshot under `runs/<run_id>/`. [Enterprise manifest](sample/enterprise/manifest.json) · [Customer Support manifest](sample/customer-support/manifest.json)
+
+The documented `phase2-conference/v2` comparison uses `generated/enterprise-conference` and `generated/customer-support-conference`. Selecting either root override writes a separate dashboard under `extension/dashboard/local/`. Its Dataset provenance panel identifies the exact pair loaded, including mixed-schema comparisons. [Build and verify each pairing](../README.md#verify-each-dashboard-pairing)
 
 ## Conference release qualification
 
@@ -51,6 +49,13 @@ Customer Support recorded **520 offered queue attempts**, **477 served**, **43 a
 
 ## Statistical review
 
+The two untraced v1 reference reports contain the following configured-versus-observed decisions. Inconclusive means the cohort had fewer observations than the metric requires. The sampler diagnostics in the next table use a separate review rule.
+
+| Reference slot | Configured pass | Inconclusive | Configured review |
+|---|---:|---:|---:|
+| Enterprise | 42 | 36 | 0 |
+| Customer Support | 36 | 28 | 0 |
+
 | Audited distribution | Enterprise options reviewed | Customer Support options reviewed |
 |---|---:|---:|
 | Roster activity level | 3 | 3 |
@@ -90,4 +95,4 @@ The full named community counts and degree histograms are in the linked JSON rep
 
 ## Checklist result
 
-Configuration, structural validation, target counts, and export reconciliation passed for both runs. Statistical and network reviews were completed. Statistical comparisons had no flags, and network measures were recorded without profile thresholds. See the [Dataset Validation Specification and checklist](dataset-validation-specification.md).
+Both v1 reference runs passed structural and export checks. The eight sampler diagnostic groups produced zero review flags. The configured checks retained 36 inconclusive Enterprise cohorts and 28 inconclusive Customer Support cohorts. Graph metrics had no configured thresholds. [Dataset Validation Specification and checklist](dataset-validation-specification.md)
