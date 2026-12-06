@@ -120,6 +120,8 @@ after the shift ends.
 
 ## Conference profiles and v2 exports
 
+For the record schemas, admission rules, RTP accounting, validation thresholds, and verification commands, see the [multi-party architecture and enforcement reference](extension/MULTIPARTY_ARCHITECTURE_AND_ENFORCEMENT.md).
+
 The Enterprise conference profile invites additional humans from the hierarchy. Customer Support can admit a supervisor after an agent answers a served offer. Both profiles apply attendance to the completed primary schedule. For the same seed, the exported attempt projection, routed endpoints, queue waits, retries and time-to-answer match the corresponding two-party run.
 
 Generate both conference datasets in dedicated output roots. Include `--media-trace` to measure path delivery and receiver jitter. A full traced run writes several gigabytes, including an immutable snapshot and a flat copy.
@@ -168,6 +170,8 @@ pytest
 ```
 
 ## Comparison dashboard
+
+For chart formulas, filter denominators, provenance, and worked comparisons, see the [dashboard guide](extension/DASHBOARD_GUIDE.md).
 
 To open the bundled comparison from PowerShell, run `Start-Process .\extension\dashboard\index.html`. To refresh it after editing a profile, run the following from the project root, then reload the page.
 
